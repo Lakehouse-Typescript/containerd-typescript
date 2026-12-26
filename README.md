@@ -1,0 +1,91 @@
+# containerd-typescript
+
+A Linux containerd daemon, gRPC SDK and command-line client for Node.js 22.15+.
+The daemon manages OCI images, content, native snapshots and runtime-v2 tasks.
+The SDK also connects to an existing containerd socket.
+
+[Features](FEATURES.md) · [CLI](docs/cli.md) · [SDK](docs/sdk.md) · [Operations](docs/operations.md) · [Development](docs/development.md)
+
+## Quick start
+
+From a source checkout, build the package and run a local daemon. These commands
+use a private directory and an explicit socket so both clients reach the same daemon.
+
+```sh
+npm ci
+npm run build
+work=$(mktemp -d)
+export CONTAINERD_ADDRESS="$work/containerd.sock"
+node dist/daemon.js --root "$work/root" --state "$work/state" &
+pid=$!
+while [ ! -S "$CONTAINERD_ADDRESS" ] && kill -0 "$pid" 2>/dev/null; do sleep 0.1; done
+node dist/ctr.js version
+node dist/ctr.js namespaces create demo team=local
+id=$(printf 'hello\n' | node dist/ctr.js -n demo content ingest greeting)
+node dist/ctr.js -n demo content get "$id"
+```
+
+With upstream `ctr` installed, `ctr -n demo content list` shows the same digest.
+Use `kill "$pid" && wait "$pid"` to close the daemon and keep the data in
+`$work/root`. Start it again with the same root, state and address to resume.
+
+## Run an OCI image
+
+The native snapshotter uses GNU `cp`. Running tasks also uses
+`containerd-shim-runc-v2` from containerd 2.4 and `runc` on the daemon's PATH.
+Use a Linux environment with permission to create namespaces and bind mounts.
+The [operations guide](docs/operations.md) covers privileges, socket access
+and the isolated runtime test.
+
+```sh
+node dist/ctr.js -n demo images import ./busybox.oci.tar
+node dist/ctr.js -n demo images list --quiet
+node dist/ctr.js -n demo run example.local/busybox:latest hello -- /bin/echo hello
+```
+
+Use a reference printed by the list command. The CLI also accepts
+`images pull REGISTRY/REPOSITORY:TAG` and `run --config ./config.json ID`.
+
+## Use the SDK
+
+```ts
+import { ContainerdClient } from 'containerd-typescript/client';
+
+using client = new ContainerdClient({ namespace: 'demo' });
+const { digest } = await client.writeBlob(Buffer.from('a second greeting\n'));
+for await (const chunk of client.readBlob(digest)) process.stdout.write(chunk);
+```
+
+The client reads `CONTAINERD_ADDRESS` and `CONTAINERD_NAMESPACE`.
+The [SDK guide](docs/sdk.md) shows how to embed the daemon, subscribe to
+events, manage leases and use typed RPCs.
+
+## Install a local build
+
+```sh
+npm pack
+npm install --global ./containerd-typescript-0.1.0.tgz
+containerd --help
+ctr --help
+```
+
+The package installs `containerd`, `containerd-ts`, `containerd-typescript`,
+`ctr`, `ctr-ts` and `ctr-typescript`. A project-local installation keeps
+these commands in `node_modules/.bin` alongside the host tools.
+See the [command-line guide](docs/cli.md) for a local session and version checks.
+
+## Development
+
+```sh
+npm run typecheck
+npm test
+npm run test:interop
+npm run test:package
+```
+
+See [development](docs/development.md) for the Linux interoperability fixtures
+and protocol generation.
+
+## License
+
+[Apache License 2.0](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES).

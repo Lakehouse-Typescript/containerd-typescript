@@ -1,0 +1,67 @@
+{
+  "name": "containerd-typescript",
+  "version": "0.1.0",
+  "description": "A TypeScript containerd daemon, gRPC client and CLI for Linux with native snapshots and runtime-v2 tasks.",
+  "keywords": [
+    "containerd",
+    "oci",
+    "grpc",
+    "runc",
+    "typescript"
+  ],
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.15"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./client": {
+      "types": "./dist/client.d.ts",
+      "default": "./dist/client.js"
+    }
+  },
+  "bin": {
+    "containerd": "dist/daemon.js",
+    "containerd-ts": "dist/daemon.js",
+    "containerd-typescript": "dist/daemon.js",
+    "ctr": "dist/ctr.js",
+    "ctr-ts": "dist/ctr.js",
+    "ctr-typescript": "dist/ctr.js"
+  },
+  "files": [
+    "dist",
+    "spec",
+    "docs",
+    "README.md",
+    "FEATURES.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES"
+  ],
+  "scripts": {
+    "generate": "node --experimental-strip-types scripts/generate.mjs",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prepack": "npm run build",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "test:interop": "npm run build && node --test test/interop/*.test.mjs",
+    "coverage": "npm run build && node --test --experimental-test-coverage --test-coverage-include='dist/**/*.js' test/*.test.mjs",
+    "test:package": "npm run build && node scripts/package-smoke.mjs"
+  },
+  "dependencies": {
+    "@grpc/grpc-js": ">=1.14.0",
+    "protobufjs": ">=7.5.8",
+    "re2-wasm": ">=1.0.2",
+    "tar-stream": ">=3.1.7"
+  },
+  "devDependencies": {
+    "@types/node": ">=22.15.0",
+    "@types/tar-stream": ">=3.1.3",
+    "typescript": ">=5.9.3"
+  }
+}

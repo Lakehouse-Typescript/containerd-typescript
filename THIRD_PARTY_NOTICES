@@ -1,0 +1,17 @@
+containerd API
+Copyright The containerd Authors
+https://github.com/containerd/containerd/tree/api/v1.12.0/api
+
+The protobuf definitions under spec/events, spec/runtime, spec/services and
+spec/types come from github.com/containerd/containerd/api v1.12.0, commit
+c6d0192ebb9da70c39a1b5ef4938e7c41cb0a997. The generated TypeScript RPC
+signatures are derived from those definitions. The Apache License, Version 2.0
+is included in LICENSE. The GoGo Authors' BSD notice is retained in
+spec/types/fieldpath.proto.
+
+The local support definitions in spec/support.proto, spec/health.proto and
+spec/google/rpc/status.proto describe the wire messages used to communicate
+with containerd/ttrpc, gRPC health and google.rpc.Status.
+
+Runtime dependencies are distributed by npm under their respective licenses.
+The containerd-shim-runc-v2 and runc executables are provided by the host.
