@@ -1,7 +1,7 @@
 {
   "name": "containerd-typescript",
   "version": "0.1.0",
-  "description": "A TypeScript containerd daemon, gRPC client and CLI for Linux with native snapshots and runtime-v2 tasks.",
+  "description": "Manage OCI images, snapshots, and Linux containers with a TypeScript daemon, gRPC SDK, and CLI for containerd.",
   "keywords": [
     "containerd",
     "oci",

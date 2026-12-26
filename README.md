@@ -1,10 +1,8 @@
-# containerd-typescript
+# containerd TypeScript — Linux containers and OCI images
 
-A Linux containerd daemon, gRPC SDK and command-line client for Node.js 22.15+.
-The daemon manages OCI images, content, native snapshots and runtime-v2 tasks.
-The SDK also connects to an existing containerd socket.
+Manage OCI images, snapshots, and Linux containers with a TypeScript daemon, gRPC SDK, and CLI for containerd. Run the daemon on Node.js 22.15+ with native snapshots and runtime-v2 tasks, or connect the SDK to an existing containerd socket.
 
-[Features](FEATURES.md) · [CLI](docs/cli.md) · [SDK](docs/sdk.md) · [Operations](docs/operations.md) · [Development](docs/development.md)
+[Quick start](#quick-start) · [Features](FEATURES.md) · [CLI](docs/cli.md) · [SDK](docs/sdk.md) · [Operations](docs/operations.md) · [Development](docs/development.md)
 
 ## Quick start
 
