@@ -2,7 +2,7 @@
 
 Manage OCI images, snapshots, and Linux containers with a TypeScript daemon, gRPC SDK, and CLI for containerd. Run the daemon on Node.js 22.15+ with native snapshots and runtime-v2 tasks, or connect the SDK to an existing containerd socket.
 
-[Quick start](#quick-start) · [Features](FEATURES.md) · [CLI](docs/cli.md) · [SDK](docs/sdk.md) · [Operations](docs/operations.md) · [Development](docs/development.md)
+[Quick start](#quick-start) · [Run an image](#run-an-oci-image) · [Features](FEATURES.md) · [CLI](docs/cli.md) · [SDK](docs/sdk.md) · [Operations](docs/operations.md) · [Development](docs/development.md)
 
 ## Quick start
 
@@ -54,6 +54,15 @@ Use a reference printed by the list command. The CLI also accepts
 `images pull REGISTRY/REPOSITORY:TAG` and `run --config ./config.json ID`.
 
 ## Use the SDK
+
+Keep the daemon from the [quick start](#quick-start) running. In the shell
+where you exported `CONTAINERD_ADDRESS`, run this TypeScript example to write
+and read a blob in the `demo` namespace. It prints `a second greeting`.
+
+For a separate application, install the archive from [a local build](#install-a-local-build)
+in that project and point `CONTAINERD_ADDRESS` at the socket of your chosen daemon.
+The example uses `using` to close the client. For Node.js 22, compile it with
+TypeScript targeting ES2022 or use `client.close()` in a `finally` block.
 
 ```ts
 import { ContainerdClient } from 'containerd-typescript/client';
