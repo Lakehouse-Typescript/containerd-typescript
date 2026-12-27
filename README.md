@@ -95,6 +95,17 @@ npm run test:package
 See [development](docs/development.md) for the Linux interoperability fixtures
 and protocol generation.
 
+### Recover a layer replacement
+
+The recovery fixtures interrupt a layer replacement and restart the daemon.
+Check that startup reclaims stale sockets, preserves committed state and
+leaves unrelated listeners in place.
+
+```sh
+npm run build
+node --test test/recovery.test.mjs
+```
+
 ## License
 
 [Apache License 2.0](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES).
