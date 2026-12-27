@@ -4,9 +4,9 @@ import { statSync } from 'node:fs';
 import { status } from '@grpc/grpc-js';
 import type { ContainersContainer, ImagesImage, LeasesResource, Sandbox } from './api.js';
 import { check, digest, identifier, now, update, validateLabels, type Handlers } from './common.js';
-import { filter } from './filters.js';
+import { compileFilter, filter } from './filters.js';
 import { hostPlatform as platform } from './image-document.js';
-import type { Store } from './store.js';
+import type { Store, Tables } from './store.js';
 import type { Events } from './events.js';
 
 function validateContainer(record: ContainersContainer) {
@@ -42,6 +42,14 @@ export function metadata(
   runtime: boolean,
   collect: (ns: string) => Promise<unknown>,
 ): Handlers {
+  function list<K extends 'container' | 'image' | 'lease'>(ns: string, kind: K, filters: string[]): Tables[K][] {
+    if (!filters.length) return db.list(ns, kind);
+    const { matches, id } = compileFilter(filters, kind);
+    if (id === undefined) return db.list(ns, kind).filter(matches);
+    const record = db.find(ns, kind, id);
+    return record && matches(record) ? [record] : [];
+  }
+
   const plugins = [
     ...[
       'containers',
@@ -106,9 +114,9 @@ export function metadata(
       return {};
     },
     'Containers.Get': ({ id }, { ns }) => ({ container: db.get(ns, 'container', id) }),
-    'Containers.List': ({ filters }, { ns }) => ({ containers: db.list(ns, 'container').filter(filter(filters)) }),
+    'Containers.List': ({ filters }, { ns }) => ({ containers: list(ns, 'container', filters) }),
     async *'Containers.ListStream'({ filters }, { ns }) {
-      for (const container of db.list(ns, 'container').filter(filter(filters))) yield { container };
+      for (const container of list(ns, 'container', filters)) yield { container };
     },
     'Containers.Create': ({ container }, { ns }) => {
       check(container, 'Container required');
@@ -153,7 +161,7 @@ export function metadata(
       return {};
     },
     'Images.Get': ({ name }, { ns }) => ({ image: db.get(ns, 'image', name) }),
-    'Images.List': ({ filters }, { ns }) => ({ images: db.list(ns, 'image').filter(filter(filters)) }),
+    'Images.List': ({ filters }, { ns }) => ({ images: list(ns, 'image', filters) }),
     'Images.Create': ({ image, sourceDateEpoch }, ctx) => {
       check(image, 'Image required');
       validateImage(image);
@@ -197,7 +205,7 @@ export function metadata(
       db.put(ns, 'lease', id, lease);
       return { lease };
     },
-    'Leases.List': ({ filters }, { ns }) => ({ leases: db.list(ns, 'lease').filter(filter(filters)) }),
+    'Leases.List': ({ filters }, { ns }) => ({ leases: list(ns, 'lease', filters) }),
     'Leases.Delete': async ({ id, sync }, { ns }) => {
       db.remove(ns, 'lease', id);
       if (sync) await collect(ns);

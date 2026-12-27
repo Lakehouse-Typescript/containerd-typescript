@@ -3,26 +3,43 @@ import { check, RpcError } from './common.js';
 import { status } from '@grpc/grpc-js';
 
 type Predicate = (value: object) => boolean;
-function field(item: object, path: string[]): string | undefined {
-  let obj: unknown = item;
-  for (let i = 0; i < path.length; i++) {
-    if (!obj || typeof obj !== 'object') return;
-    const key = path.slice(i).join('.');
-    if (Object.hasOwn(obj, key)) {
-      const value = Reflect.get(obj, key);
-      if (value == null) return;
-      return i === 0 && key === 'kind' ? String(value).toLowerCase() : String(value);
-    }
-    if (i > 0 && (path[i - 1] === 'labels' || path[i - 1] === 'annotations')) return;
-    const part = path[i]!.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
-    if (!Object.hasOwn(obj, part)) return;
-    obj = Reflect.get(obj, part);
-  }
-  return obj == null ? undefined : String(obj);
+type Resource = 'image' | 'container' | 'lease';
+interface Query {
+  matches: Predicate;
+  id?: string;
 }
 
-function parse(text: string): Predicate {
-  if (!text) return () => true;
+function fieldReader(path: string[], resource?: Resource) {
+  if (resource === 'image') {
+    if (path[0] === 'annotations') path.unshift('target');
+    if (path[0] === 'target' && path[1] === 'mediatype') path[1] = 'mediaType';
+  }
+  // Label and annotation keys are literal, including dots and underscores.
+  const map = path.findIndex(part => part === 'labels' || part === 'annotations');
+  const parts = map < 0 ? path : [...path.slice(0, map + 1), path.slice(map + 1).join('.')];
+  const aliases = parts.map((part, index) => map >= 0 && index > map ? part :
+    part.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase()));
+  const lowerKind = parts.length === 1 && parts[0] === 'kind';
+  const optionalImage = resource === 'container' && parts.length === 1 && parts[0] === 'image';
+  return (item: object): string | undefined => {
+    let value: unknown = item;
+    for (let i = 0; i < parts.length; i++) {
+      if (value === null || typeof value !== 'object') return;
+      let part = parts[i]!;
+      if (!Object.hasOwn(value, part)) {
+        if (part === aliases[i] || !Object.hasOwn(value, aliases[i]!)) return;
+        part = aliases[i]!;
+      }
+      value = Reflect.get(value, part);
+    }
+    if (value == null || (optionalImage && value === '')) return;
+    return lowerKind ? String(value).toLowerCase() : String(value);
+  };
+}
+
+function parse(text: string, resource?: Resource): Query {
+  if (!text) return { matches: () => true };
+  let id: string | undefined;
   let pos = 0;
   const invalid = () => new RpcError(status.INVALID_ARGUMENT, 'Invalid filter at character ' + pos + ': ' + text);
   function skip() {
@@ -76,8 +93,12 @@ function parse(text: string): Predicate {
         }
       }
     } else op = '';
+    if (resource && op === '==' && path.length === 1 && path[0] === (resource === 'image' ? 'name' : 'id')) {
+      id = value;
+    }
+    const read = fieldReader(path, resource);
     selectors.push(item => {
-      const actual = field(item, path);
+      const actual = read(item);
       if (pattern) return pattern.test(actual ?? '');
       if (op === '==') return actual === value;
       if (op === '!=') return (actual ?? '') !== value;
@@ -87,11 +108,19 @@ function parse(text: string): Predicate {
     if (pos === text.length) break;
     if (text[pos++] !== ',') throw invalid();
   } while (true);
-  return item => selectors.every(test => test(item));
+  return { matches: item => selectors.every(test => test(item)), id };
 }
-export function filter(filters: string[] | string): Predicate {
+
+export function compileFilter(filters: string[] | string, resource?: Resource): Query {
   const list = typeof filters === 'string' ? [filters] : filters;
   check(list.reduce((size, s) => size + s.length + 1, 0) <= 65536, 'Filters are too large');
-  const predicates = list.map(parse);
-  return item => !predicates.length || predicates.some(test => test(item));
+  if (list.length === 0) return { matches: () => true };
+  if (list.length === 1) return parse(list[0]!, resource);
+  // Different alternatives can select different keys. Keep the store's ordering and deduplication.
+  const alternatives = list.map(text => parse(text, resource));
+  return { matches: item => alternatives.some(query => query.matches(item)) };
+}
+
+export function filter(filters: string[] | string): Predicate {
+  return compileFilter(filters).matches;
 }

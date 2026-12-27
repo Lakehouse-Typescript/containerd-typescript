@@ -136,6 +136,15 @@ test('SDK uses the Go daemon over an isolated socket', { timeout: 90000 }, async
       opts,
     );
     assert.equal((await client.listContainers())[0].id, 'example');
+    assert.deepEqual(await client.listContainers(['image']), []);
+    const name = 'example.local/filters:latest';
+    const target = {
+      digest: id, size: String(data.length), mediaType: 'application/vnd.oci.image.manifest.v1+json',
+      annotations: { 'org.opencontainers.image.title': 'example' },
+    };
+    await client.unary('Images.Create', { image: { name, target } }, opts);
+    const selected = await client.listImages(['target.mediatype==' + target.mediaType + ',annotations.org.opencontainers.image.title==example']);
+    assert.deepEqual(selected.map(image => image.name), [name]);
   });
 });
 

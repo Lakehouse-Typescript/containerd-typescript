@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { stat } from 'node:fs/promises';
 import { startContainerd, ociSpec, pack, unpack, status } from '../dist/index.js';
+import { metadata } from '../dist/metadata.js';
 import { setup, code, collect, waitFor } from './helpers.mjs';
 
 const spec = ociSpec({ ociVersion: '1.1.0', process: { args: ['/busybox', 'true'] } });
@@ -188,4 +189,63 @@ test('label filters preserve value case and literal map keys', async t => {
   await client.unary('Containers.Create', { container: { id: 'one', spec, runtime, labels } });
   assert.equal((await client.listContainers(['labels.kind==Job,labels.build.id==test'])).length, 1);
   assert.deepEqual(await client.listContainers(['labels.kind==job', 'labels.app_name']), []);
+});
+
+test('image filters match descriptor media types and literal annotation keys', async t => {
+  const { client: c } = await setup(t);
+  const name = 'example.local/app:stable';
+  const annotations = { 'org.opencontainers.image.title': 'web,api', 'build_id': '7', empty: '' };
+  await c.unary('Images.Create', { image: { name, target: { ...target, annotations }, labels: { channel: 'beta' } } });
+  await c.unary('Images.Create', {
+    image: { name: 'example.local/db:stable', target: { ...target, mediaType: 'other' } },
+  });
+  const names = async (...filters) => (await c.listImages(filters)).map(image => image.name);
+  assert.deepEqual(await names('target.mediatype==' + target.mediaType), [name]);
+  assert.deepEqual(await names('annotations.org.opencontainers.image.title=="web,api"'), [name]);
+  assert.deepEqual(await names('annotations."org.opencontainers.image.title"~=^web,labels.channel==beta'), [name]);
+  assert.deepEqual(await names('annotations.build_id==7,annotations.empty==""'), [name]);
+  assert.deepEqual(await names('annotations.buildId'), []);
+  assert.deepEqual(await names('annotations.constructor'), []);
+  assert.deepEqual(await names('name==' + name + ',annotations.build_id!=7'), []);
+  assert.deepEqual(await names('name==' + name + ',target.digest==' + target.digest), [name]);
+  assert.deepEqual(await names('target.media_type==' + target.mediaType), [name]);
+  assert.deepEqual(await names('name==missing', 'annotations.empty'), [name]);
+});
+
+test('exact container filters honor remaining terms, namespace, alternatives and streams', async t => {
+  const { client: c } = await setup(t);
+  for (const id of ['a', 'b']) {
+    await c.unary('Containers.Create', { container: { id, runtime, spec, image: id === 'a' ? 'web' : '', labels: { id: 'b' } } });
+  }
+  const ids = async (...filters) => (await c.listContainers(filters)).map(container => container.id);
+  assert.deepEqual(await ids('image'), ['a']);
+  assert.deepEqual(await ids('image==""'), []);
+  assert.deepEqual(await ids('id=="b",runtime.name==' + runtime.name), ['b']);
+  assert.deepEqual(await ids('id==a,labels.id==a'), []);
+  assert.deepEqual(await ids('id==missing'), []);
+  assert.deepEqual(await ids('labels.id==b'), ['a', 'b']);
+  assert.deepEqual(await ids('id==b', 'id==a', 'id==b'), ['a', 'b']);
+  assert.deepEqual(await ids('id==a,id==b'), []);
+  assert.deepEqual(await c.listContainers(['id==a'], { namespace: 'other' }), []);
+  const rows = await collect(c.stream('Containers.ListStream', { filters: ['id==b,image!=web'] }));
+  assert.deepEqual(rows.map(r => r.container.id), ['b']);
+  await assert.rejects(c.listContainers(['id==missing,labels.']), code(status.INVALID_ARGUMENT));
+});
+
+test('a single exact metadata key uses the namespace index even with additional selectors', () => {
+  const reads = [];
+  const handlers = metadata({
+    root: '/unused',
+    find(ns, kind, id) {
+      reads.push([ns, kind, id]);
+      return { id, name: id, labels: { team: 'dev' } };
+    },
+    list() { assert.fail('unexpected full metadata scan'); },
+  });
+  const ctx = { ns: 'blue' };
+  const filters = ['labels.team==dev,id==sample'];
+  assert.equal(handlers['Containers.List']({ filters }, ctx).containers.length, 1);
+  assert.equal(handlers['Leases.List']({ filters }, ctx).leases.length, 1);
+  assert.deepEqual(handlers['Images.List']({ filters: ['name==demo,labels.team==other'] }, ctx).images, []);
+  assert.deepEqual(reads, [['blue', 'container', 'sample'], ['blue', 'lease', 'sample'], ['blue', 'image', 'demo']]);
 });
