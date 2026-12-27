@@ -249,3 +249,13 @@ test('a single exact metadata key uses the namespace index even with additional 
   assert.deepEqual(handlers['Images.List']({ filters: ['name==demo,labels.team==other'] }, ctx).images, []);
   assert.deepEqual(reads, [['blue', 'container', 'sample'], ['blue', 'lease', 'sample'], ['blue', 'image', 'demo']]);
 });
+
+test('cancelled unary calls keep the gRPC status and the original abort reason', async t => {
+  const { client } = await setup(t);
+  const reason = new Error('Request ended');
+  await assert.rejects(
+    client.version({ signal: AbortSignal.abort(reason) }),
+    error => error.code === status.CANCELLED && error.cause === reason,
+  );
+  assert.ok((await client.version()).version);
+});

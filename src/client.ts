@@ -83,7 +83,13 @@ export class ContainerdClient implements Disposable {
         request,
         md,
         options,
-        (error, value) => (error ? reject(error) : resolve(value as Response<K>)),
+        (error, value) => {
+          if (!error) return resolve(value as Response<K>);
+          if (error.code === grpc.status.CANCELLED && opts.signal?.aborted) {
+            Object.defineProperty(error, 'cause', { value: opts.signal.reason, configurable: true, writable: true });
+          }
+          reject(error);
+        },
       );
       cancelOnAbort(call, opts.signal);
     });
