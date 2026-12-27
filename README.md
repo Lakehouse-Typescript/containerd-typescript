@@ -23,6 +23,10 @@ id=$(printf 'hello\n' | node dist/ctr.js -n demo content ingest greeting)
 node dist/ctr.js -n demo content get "$id"
 ```
 
+The last command prints `hello`. The ingest command returns a content digest
+in `$id`, so you can fetch the same bytes again by that digest. Keep this
+shell open for the following commands so it retains the socket address.
+
 With upstream `ctr` installed, `ctr -n demo content list` shows the same digest.
 Use `kill "$pid" && wait "$pid"` to close the daemon and keep the data in
 `$work/root`. Start it again with the same root, state and address to resume.
