@@ -4,13 +4,25 @@ import { buffer } from 'node:stream/consumers';
 import { status } from '@grpc/grpc-js';
 import type { ContainerdClient, CallOptions } from './client.js';
 import { digest, check, RpcError } from './common.js';
-import { hasCode, unpackImage, type ImageDescriptor } from './images.js';
+import { hasCode, readJson, unpackImage } from './images.js';
+import {
+  childrenOf,
+  document,
+  hostPlatform,
+  isManifest,
+  maxDocument,
+  parseManifest,
+  selectManifest,
+  validate,
+  type ImageDescriptor,
+  type Platform,
+} from './image-document.js';
 
 export interface RegistryOptions extends CallOptions {
   plainHTTP?: boolean;
   /** Sent to the selected registry origin over HTTPS. */
   authorization?: string;
-  platform?: { os: string; architecture: string; variant?: string };
+  platform?: Platform;
   snapshotter?: string;
   unpack?: boolean;
   name?: string;
@@ -22,7 +34,6 @@ const accept = [
   'application/vnd.docker.distribution.manifest.list.v2+json',
   'application/vnd.docker.distribution.manifest.v2+json',
 ].join(', ');
-const maxManifest = 16 * 1024 * 1024;
 
 function parseReference(value: string, http: boolean) {
   check(!/[\s\\?#]/.test(value), 'Invalid image reference');
@@ -40,16 +51,17 @@ function parseReference(value: string, http: boolean) {
   );
   check(tag === undefined || /^[\w][\w.-]{0,127}$/.test(tag), 'Invalid registry tag');
   const ref = pinned ? digest(pinned) : tag || 'latest';
-  const base = new URL(
-    (http ? 'http://' : 'https://') + (host === 'docker.io' ? 'registry-1.docker.io' : host) + '/v2/' + path + '/',
-  );
+  const origin = (http ? 'http://' : 'https://') + (host === 'docker.io' ? 'registry-1.docker.io' : host);
+  check(URL.canParse(origin), 'Invalid registry address');
+  const base = new URL('/v2/' + path + '/', origin);
   return { base, path, ref };
 }
 
 async function bytes(response: Response, max: number) {
+  check(response.body, 'Registry returned an empty response', status.DATA_LOSS);
   const chunks: Buffer[] = [];
   let size = 0;
-  for await (const raw of response.body!) {
+  for await (const raw of response.body) {
     size += raw.length;
     check(size <= max, 'Registry document too large', status.RESOURCE_EXHAUSTED);
     chunks.push(Buffer.from(raw));
@@ -69,10 +81,19 @@ class Registry {
   constructor(
     reference: string,
     private readonly options: RegistryOptions,
+    private readonly timeoutMs?: number,
   ) {
     this.location = parseReference(reference, !!options.plainHTTP);
     check(!options.plainHTTP || !options.authorization, 'Use HTTPS for registry authorization');
     this.authorization = options.authorization;
+  }
+
+  private signal() {
+    const { signal, timeoutMs = this.timeoutMs } = this.options;
+    if (timeoutMs == null) return signal;
+    check(Number.isFinite(timeoutMs) && timeoutMs >= 0 && timeoutMs <= 2 ** 31 - 1, 'Invalid registry timeout');
+    const deadline = AbortSignal.timeout(Math.ceil(timeoutMs));
+    return signal ? AbortSignal.any([signal, deadline]) : deadline;
   }
 
   private async authorize(challenge: string) {
@@ -83,7 +104,8 @@ class Registry {
     check(url.protocol === 'https:' || url.origin === this.location.base.origin, 'Token endpoint requires HTTPS');
     if (fields.has('service')) url.searchParams.set('service', fields.get('service')!);
     url.searchParams.set('scope', fields.get('scope') ?? 'repository:' + this.location.path + ':pull');
-    const response = await fetch(url, { signal: this.options.signal, redirect: 'error' });
+    const response = await fetch(url, { signal: this.signal(), redirect: 'error' });
+    if (!response.ok) await response.body?.cancel();
     check(response.ok, 'Token request failed', status.UNAUTHENTICATED);
     const data = JSON.parse((await bytes(response, 1024 * 1024)).toString());
     const token = data.token || data.access_token;
@@ -101,7 +123,7 @@ class Registry {
       return fetch(url, {
         ...init,
         headers,
-        signal: this.options.signal,
+        signal: this.signal(),
         redirect: !init.method || init.method === 'GET' ? 'follow' : 'error',
       });
     };
@@ -128,11 +150,8 @@ class Registry {
 }
 
 export async function pullImage(client: ContainerdClient, reference: string, opts: RegistryOptions = {}) {
-  const registry = new Registry(reference, opts);
-  const platform = opts.platform ?? {
-    os: process.platform,
-    architecture: process.arch === 'x64' ? 'amd64' : process.arch,
-  };
+  const registry = new Registry(reference, opts, client.timeoutMs);
+  const lease = opts.lease ?? client.lease;
   const name = opts.name || reference;
   async function save(
     desc: ImageDescriptor,
@@ -156,7 +175,7 @@ export async function pullImage(client: ContainerdClient, reference: string, opt
     } catch (err) {
       if (!hasCode(err, status.ALREADY_EXISTS)) {
         await client
-          .unary('Content.Abort', { ref }, { namespace: opts.namespace, timeoutMs: 5000 })
+          .unary('Content.Abort', { ref }, { namespace: opts.namespace, lease: '', timeoutMs: 5000 })
           .catch(() => {});
         throw err;
       }
@@ -171,63 +190,58 @@ export async function pullImage(client: ContainerdClient, reference: string, opt
         );
     }
   }
-  async function resolve(ref: string, depth = 0, size?: number): Promise<ImageDescriptor> {
-    check(depth <= 16, 'Image index nesting exceeds 16');
+  async function load(desc?: ImageDescriptor) {
+    const ref = desc?.digest ?? registry.location.ref;
     const response = await registry.request('manifests/' + ref, { headers: { Accept: accept } });
-    const data = await bytes(response, maxManifest);
+    const data = await bytes(response, maxDocument);
     const headerDigest = response.headers.get('docker-content-digest');
     if (headerDigest) verify(data, headerDigest);
     const id = verify(data, ref.includes(':') ? ref : undefined);
-    check(size === undefined || data.length === size, 'Registry manifest size mismatch', status.DATA_LOSS);
-    const json = JSON.parse(data.toString());
-    check(json.schemaVersion === 2, 'Expected an image manifest with schemaVersion 2');
-    if (Array.isArray(json.manifests)) {
-      const item: ImageDescriptor | undefined = json.manifests.find(
-        (m: ImageDescriptor) =>
-          m.platform?.os === platform.os &&
-          m.platform.architecture === platform.architecture &&
-          (!platform.variant || m.platform.variant === platform.variant),
-      );
-      check(item, 'No matching platform in image index', status.NOT_FOUND);
-      return resolve(digest(item.digest), depth + 1, item.size);
-    }
-    const mediaType = json.mediaType || response.headers.get('content-type')?.split(';')[0];
-    check(mediaType && json.config && Array.isArray(json.layers), 'Expected an image manifest');
-    const labels: Record<string, string> = {};
-    for (const [i, child] of [json.config, ...json.layers].entries()) {
-      const blob = digest(child.digest);
-      check(Number.isSafeInteger(child.size) && child.size >= 0, 'Invalid registry blob size');
-      labels['containerd.io/gc.ref.content.' + i] = blob;
-      try {
-        const { info } = await client.unary('Content.Info', { digest: blob }, opts);
-        check(Number(info!.size) === child.size, 'Existing blob size mismatch', status.DATA_LOSS);
-        if (opts.lease)
-          await client.unary(
-            'Leases.AddResource',
-            { id: opts.lease, resource: { type: 'content', id: blob } },
-            opts,
-          );
-        continue;
-      } catch (err) {
-        if (!hasCode(err, status.NOT_FOUND)) throw err;
-      }
-      const response = await registry.request('blobs/' + blob);
-      async function* bounded() {
-        let count = 0;
-        for await (const chunk of response.body!) {
-          count += chunk.length;
-          check(count <= child.size, 'Registry blob too large', status.DATA_LOSS);
-          yield chunk;
-        }
-        check(count === child.size, 'Truncated registry blob', status.DATA_LOSS);
-      }
-      await save(child, bounded());
-    }
+    check(!desc || data.length === desc.size, 'Registry manifest size mismatch', status.DATA_LOSS);
+    const json = document(data);
+    const mediaType = json.mediaType || desc?.mediaType || response.headers.get('content-type')?.split(';')[0];
+    check(typeof mediaType === 'string', 'Expected a registry manifest media type');
     const target = { mediaType, digest: id, size: data.length };
-    await save(target, data, labels);
-    return target;
+    return { manifest: parseManifest(json, mediaType), value: { target, data } };
   }
-  const target = await resolve(registry.location.ref);
+  async function fetchBlob(child: ImageDescriptor) {
+    const blob = child.digest;
+    try {
+      const { info } = await client.unary('Content.Info', { digest: blob }, opts);
+      check(Number(info!.size) === child.size, 'Existing blob size mismatch', status.DATA_LOSS);
+      if (lease)
+        await client.unary('Leases.AddResource', { id: lease, resource: { type: 'content', id: blob } }, opts);
+      return;
+    } catch (err) {
+      if (!hasCode(err, status.NOT_FOUND)) throw err;
+    }
+    const response = await registry.request('blobs/' + blob);
+    check(response.body, 'Expected a registry blob', status.DATA_LOSS);
+    async function* bounded() {
+      let count = 0;
+      for await (const chunk of response.body!) {
+        count += chunk.length;
+        check(count <= child.size, 'Registry blob too large', status.DATA_LOSS);
+        yield chunk;
+      }
+      check(count === child.size, 'Truncated registry blob', status.DATA_LOSS);
+    }
+    await save(child, bounded());
+  }
+  const {
+    manifest,
+    value: { target, data },
+  } = await selectManifest(opts.platform ?? hostPlatform, load, async desc => {
+    check(desc.size <= maxDocument, 'Image configuration is too large', status.RESOURCE_EXHAUSTED);
+    await fetchBlob(desc);
+    return readJson(client, desc, opts);
+  });
+  const labels: Record<string, string> = {};
+  for (const [i, child] of childrenOf(manifest).entries()) {
+    labels['containerd.io/gc.ref.content.' + i] = child.digest;
+    await fetchBlob(child);
+  }
+  await save(target, data, labels);
   const image = { name, target: { ...target, size: String(target.size) }, labels: opts.labels };
   try {
     await client.unary('Images.Create', { image }, opts);
@@ -243,8 +257,14 @@ export async function pullImage(client: ContainerdClient, reference: string, opt
   return target;
 }
 
+async function confirmUpload(response: Response, expected: string) {
+  await response.body?.cancel();
+  const id = response.headers.get('docker-content-digest');
+  check(!id || id === expected, 'Registry acknowledged a different digest', status.DATA_LOSS);
+}
+
 export async function pushImage(client: ContainerdClient, reference: string, opts: RegistryOptions = {}) {
-  const registry = new Registry(reference, opts);
+  const registry = new Registry(reference, opts, client.timeoutMs);
   const { image } = await client.unary('Images.Get', { name: opts.name || reference }, opts);
   const target = image!.target!;
   check(
@@ -254,22 +274,23 @@ export async function pushImage(client: ContainerdClient, reference: string, opt
   const uploaded = new Set<string>();
   async function send(desc: ImageDescriptor, ref: string, depth: number) {
     check(depth <= 16, 'Image index nesting exceeds 16');
-    const id = digest(desc.digest);
+    validate(desc);
+    const id = desc.digest;
     if (uploaded.has(id)) return;
     uploaded.add(id);
-    if (/(index|manifest|manifest\.list)\.v[12]\+json$/.test(desc.mediaType)) {
-      check(desc.size <= maxManifest, 'Manifest exceeds the size limit');
-      const data = await buffer(client.readBlob(id, { ...opts, size: maxManifest + 1 }));
+    if (isManifest(desc.mediaType)) {
+      check(desc.size <= maxDocument, 'Manifest exceeds the size limit');
+      const data = await buffer(client.readBlob(id, { ...opts, size: desc.size + 1 }));
+      check(data.length === desc.size, 'Manifest size mismatch', status.DATA_LOSS);
       verify(data, id);
-      const json = JSON.parse(data.toString());
-      for (const child of json.manifests ?? [json.config, ...json.layers])
-        await send(child, child.digest, depth + 1);
+      const json = parseManifest(document(data), desc.mediaType);
+      for (const child of childrenOf(json)) await send(child, child.digest, depth + 1);
       const res = await registry.request('manifests/' + ref, {
         method: 'PUT',
         headers: { 'Content-Type': desc.mediaType },
         body: new Uint8Array(data),
       });
-      await res.body?.cancel();
+      await confirmUpload(res, id);
       return;
     }
     const head = await registry.request('blobs/' + id, { method: 'HEAD' }, true);
@@ -291,7 +312,7 @@ export async function pushImage(client: ContainerdClient, reference: string, opt
       headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(desc.size) },
     };
     const res = await registry.request(destination, init);
-    await res.body?.cancel();
+    await confirmUpload(res, id);
   }
   await send({ ...target, size: Number(target.size) }, registry.location.ref, 0);
   return target.digest;

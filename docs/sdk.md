@@ -32,6 +32,8 @@ The helpers `pack`, `unpack` and `ociSpec` handle known protobuf and OCI types.
 * `stream` returns a readable gRPC stream with asynchronous iteration and `cancel()`.
 * `duplex` opens a bidirectional gRPC stream for `Content.Write` or `Streaming.Stream`.
 * Per-call options include `namespace`, `lease`, `timeoutMs` and `signal`.
+* `pullImage` and `pushImage` use the client timeout for each registry request,
+  including the response body. Pass `timeoutMs` to override it for a transfer.
 * Use `client.close()` in a `finally` block as an alternative to `using`.
 
 ## Stream content
@@ -83,6 +85,11 @@ try {
 
 ## Images and tasks
 
+`pullImage` and `unpackImage` prefer an explicit platform match in an image
+index. They also follow nested indexes and read the image configuration for
+entries that omit the platform. The default is the host OS and architecture.
+Pass `platform: { os: 'linux', architecture: 'arm64' }` to select another target.
+
 ```ts
 import { importImages, runImage } from 'containerd-typescript/client';
 
@@ -103,7 +110,10 @@ console.log(result.exitStatus);
 command, environment, numeric user and working directory by default. The
 `args` option supplies the complete command. The generated OCI specification
 uses private Linux namespaces, including a private network namespace.
+Use an absolute `cwd` and unsigned 32-bit values for `user.uid` and `user.gid`.
 `runContainer` accepts a caller-supplied OCI spec and optional rootfs mounts.
+An abort during container or task creation waits for the creation response
+so the helper can release the resources it owns. Set `timeoutMs` to bound each RPC.
 For a long-lived task, call `Containers.Create`, `Tasks.Create` and
 `Tasks.Start` individually. Use `Tasks.Wait`, `Tasks.Delete` and
 `Containers.Delete` to complete its lifecycle.

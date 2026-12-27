@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { buffer } from 'node:stream/consumers';
 import { fixture, digest } from './fixture.mjs';
 
-export async function registry(t, dir, { auth = false, corrupt = false } = {}) {
+export async function registry(t, dir, { auth = false, corrupt = false, entries, wrongAck = false } = {}) {
   const layout = join(dir, 'registry');
   const { manifest, chain } = await fixture(layout);
   const blobs = new Map();
@@ -16,9 +16,14 @@ export async function registry(t, dir, { auth = false, corrupt = false } = {}) {
     JSON.stringify({
       schemaVersion: 2,
       mediaType: 'application/vnd.oci.image.index.v1+json',
-      manifests: [
-        { ...manifest, platform: { os: 'linux', architecture: process.arch === 'x64' ? 'amd64' : process.arch } },
-      ],
+      manifests: entries
+        ? entries(manifest, blobs)
+        : [
+            {
+              ...manifest,
+              platform: { os: 'linux', architecture: process.arch === 'x64' ? 'amd64' : process.arch },
+            },
+          ],
     }),
   );
   const written = new Map();
@@ -56,7 +61,7 @@ export async function registry(t, dir, { auth = false, corrupt = false } = {}) {
           res.writeHead(400);
         else {
           written.set(id, data);
-          res.writeHead(201, { 'Docker-Content-Digest': digest(data) });
+          res.writeHead(201, { 'Docker-Content-Digest': wrongAck ? digest('wrong') : digest(data) });
         }
         return res.end();
       }

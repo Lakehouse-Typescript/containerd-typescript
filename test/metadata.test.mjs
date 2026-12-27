@@ -181,3 +181,11 @@ test('event subscriptions select namespace, topic and decoded fields and cancel 
     code(status.INVALID_ARGUMENT),
   );
 });
+
+test('label filters preserve value case and literal map keys', async t => {
+  const { client } = await setup(t);
+  const labels = { kind: 'Job', appName: 'worker', 'build.id': 'test' };
+  await client.unary('Containers.Create', { container: { id: 'one', spec, runtime, labels } });
+  assert.equal((await client.listContainers(['labels.kind==Job,labels.build.id==test'])).length, 1);
+  assert.deepEqual(await client.listContainers(['labels.kind==job', 'labels.app_name']), []);
+});

@@ -11,8 +11,9 @@ function field(item: object, path: string[]): string | undefined {
     if (Object.hasOwn(obj, key)) {
       const value = Reflect.get(obj, key);
       if (value == null) return;
-      return key === 'kind' ? String(value).toLowerCase() : String(value);
+      return i === 0 && key === 'kind' ? String(value).toLowerCase() : String(value);
     }
+    if (i > 0 && (path[i - 1] === 'labels' || path[i - 1] === 'annotations')) return;
     const part = path[i]!.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
     if (!Object.hasOwn(obj, part)) return;
     obj = Reflect.get(obj, part);

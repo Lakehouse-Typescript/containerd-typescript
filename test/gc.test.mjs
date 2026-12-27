@@ -54,3 +54,24 @@ test('expired lease releases its blob and open views keep their ancestors', asyn
   });
   assert.deepEqual((await c.unary('Leases.List', {})).leases, []);
 });
+
+test('only complete valid expiration timestamps release leased content', async t => {
+  const { client, server } = await setup(t);
+  const expires = 'containerd.io/gc.expire';
+  for (const value of ['1', '2000-01-01', '2000-02-31T00:00:00Z', '2000-01-01T00:00:00']) {
+    await client.unary('Leases.Create', { id: value, labels: { [expires]: value } });
+    await client.writeBlob(Buffer.from(value), { lease: value });
+  }
+  const result = await client.withLease(
+    async opts => {
+      const { digest } = await client.writeBlob(Buffer.from('expired'), opts);
+      const plan = await server.collectGarbage('default', { dryRun: false });
+      assert.deepEqual(plan.leases, [opts.lease]);
+      assert.deepEqual(plan.content, [digest]);
+      return 'released';
+    },
+    { [expires]: '2000-01-01T01:30:00.123456789+01:30' },
+  );
+  assert.equal(result, 'released');
+  assert.equal((await client.unary('Leases.List', {})).leases.length, 4);
+});

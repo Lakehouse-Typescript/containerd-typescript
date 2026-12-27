@@ -5,6 +5,7 @@ import { status } from '@grpc/grpc-js';
 import type { ContainersContainer, ImagesImage, LeasesResource, Sandbox } from './api.js';
 import { check, digest, identifier, now, update, validateLabels, type Handlers } from './common.js';
 import { filter } from './filters.js';
+import { hostPlatform as platform } from './image-document.js';
 import type { Store } from './store.js';
 import type { Events } from './events.js';
 
@@ -33,10 +34,6 @@ function resource(value: LeasesResource | null): LeasesResource {
   if (value.type === 'content') digest(value.id);
   return value;
 }
-export const platform = {
-  os: process.platform,
-  architecture: ({ x64: 'amd64', ia32: '386' } as Record<string, string>)[process.arch] ?? process.arch,
-};
 const { version } = createRequire(import.meta.url)('../package.json') as { version: string };
 
 export function metadata(
@@ -139,6 +136,11 @@ export function metadata(
         'snapshotKey',
       ]);
       validateContainer(container);
+      check(
+        old.snapshotKey === container.snapshotKey || !db.find(ns, 'task', container.id),
+        'Delete the task before changing its snapshot',
+        status.FAILED_PRECONDITION,
+      );
       container.updatedAt = now();
       db.put(ns, 'container', container.id, container);
       events.publish(ns, '/containers/update', 'ContainerUpdate', container);

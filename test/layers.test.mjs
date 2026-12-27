@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { createReadStream } from 'node:fs';
-import { readFile, writeFile, symlink, readlink, stat, link, readdir, rm } from 'node:fs/promises';
+import { readFile, writeFile, symlink, readlink, stat, link, readdir, rm, utimes } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { buffer } from 'node:stream/consumers';
@@ -165,4 +165,74 @@ test('mount activation validates snapshot ownership, mode and type before runnin
   );
   assert.deepEqual(await collect(c.stream('Mounts.List', {})), []);
   await c.unary('Snapshots.Remove', { ...snap, key: 'test' });
+});
+
+test('incremental diffs preserve hard link changes even when file bytes and dates match', async t => {
+  const { client: c } = await setup(t);
+  const [seed] = await prepare(c, 'seed');
+  const makeFile = async path => {
+    await writeFile(path, 'same');
+    await utimes(path, 1, 1);
+  };
+  for (const name of ['a', 'b', 'c', 'd']) await makeFile(join(seed.source, name));
+  await link(join(seed.source, 'c'), join(seed.source, 'e'));
+  await link(join(seed.source, 'd'), join(seed.source, 'f'));
+  await c.unary('Snapshots.Commit', { ...snap, key: 'seed', name: 'base' });
+  const { mounts: left } = await c.unary('Snapshots.View', { ...snap, key: 'view', parent: 'base' });
+  const right = await prepare(c, 'new', 'base');
+  const dir = right[0].source;
+  await rm(join(dir, 'b'));
+  await link(join(dir, 'a'), join(dir, 'b'));
+  await rm(join(dir, 'e'));
+  await makeFile(join(dir, 'e'));
+  await link(join(dir, 'a'), join(dir, 'g'));
+  const { diff } = await c.unary('Diff.Diff', { left, right, mediaType });
+  const copy = await prepare(c, 'copy', 'base');
+  await c.unary('Diff.Apply', { mounts: copy, diff });
+  const inode = async name => (await stat(join(copy[0].source, name))).ino;
+  assert.equal(await inode('a'), await inode('b'));
+  assert.equal(await inode('a'), await inode('g'));
+  assert.notEqual(await inode('c'), await inode('e'));
+  assert.equal(await inode('d'), await inode('f'));
+  const unchanged = await c.unary('Diff.Diff', { left: right, right: copy, mediaType });
+  assert.equal(unchanged.diff.size, '1024');
+});
+
+test('an explicit platform wins over an earlier unspecified entry in a local index', async t => {
+  const { client: c, dir } = await setup(t);
+  const layout = join(dir, 'layout');
+  const { chain } = await fixture(layout);
+  const original = JSON.parse(await readFile(join(layout, 'index.json'), 'utf8'));
+  const alternate = Buffer.from(JSON.stringify({ ...original, manifests: [] }));
+  const content = Buffer.from(
+    JSON.stringify({
+      ...original,
+      manifests: [
+        { mediaType: original.mediaType, size: alternate.length, digest: digest(alternate) },
+        ...original.manifests,
+      ],
+    }),
+  );
+  await writeFile(join(layout, 'index.json'), content);
+  const tar = join(dir, 'layout.tar');
+  await promisify(execFile)('tar', ['-cf', tar, '-C', layout, '.']);
+  await assert.rejects(importImages(c, createReadStream(tar)), code(status.DATA_LOSS));
+  assert.deepEqual(await c.listImages(), []);
+  assert.deepEqual(await collect(c.stream('Content.List', {})), []);
+  await writeFile(join(layout, 'index.json'), JSON.stringify(original));
+  await promisify(execFile)('tar', ['-cf', tar, '-C', layout, '.']);
+  await importImages(c, createReadStream(tar));
+  const { digest: id } = await c.writeBlob(content);
+  const target = { digest: id, mediaType: original.mediaType, size: String(content.length) };
+  await c.unary('Images.Create', { image: { name: 'index', target } });
+  assert.equal(await unpackImage(c, 'index'), chain);
+});
+
+test('diff reports reserved whiteout filenames and cleans temporary output', async t => {
+  const { client, config } = await setup(t);
+  const right = await prepare(client, 'layer');
+  await writeFile(join(right[0].source, '.wh.note'), 'keep');
+  await assert.rejects(client.unary('Diff.Diff', { right, mediaType }), code(status.FAILED_PRECONDITION));
+  assert.deepEqual(await collect(client.stream('Content.List', {})), []);
+  assert.ok((await readdir(config.root)).every(file => !file.startsWith('.diff-')));
 });

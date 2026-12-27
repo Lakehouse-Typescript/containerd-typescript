@@ -164,7 +164,10 @@ async function equal(left: string, right: string, a: Stats, b: Stats) {
   return a.isFile() && a.size === b.size && (await hashFile(left)) === (await hashFile(right));
 }
 async function writeDiff(archive: tar.Pack, left: string | undefined, right: string, epoch?: Date) {
-  const links = new Map<number, string>();
+  // Inodes change across snapshot copies. Compare the first surviving path
+  // in each link group, including paths whose bytes are unchanged.
+  const previous = new Map<number, string>();
+  const links = new Map<number, { name: string; changed: boolean }>();
   async function walk(before: string | undefined, after: string, prefix: string) {
     const prior = new Set(before ? await readdir(before) : []);
     const names = (await readdir(after)).sort();
@@ -179,15 +182,21 @@ async function writeDiff(archive: tar.Pack, left: string | undefined, right: str
       const b = await lstat(file);
       const old = before && prior.has(entry) ? join(before, entry) : undefined;
       const a = old ? await lstat(old) : undefined;
-      if (!old || !a || !(await equal(old, file, a, b))) {
+      const priorTarget = a?.isFile() ? previous.get(a.ino) : undefined;
+      if (a?.isFile() && a.nlink > 1 && !priorTarget) previous.set(a.ino, name);
+      const target = b.isFile() ? links.get(b.ino) : undefined;
+      const changed = target
+        ? target.changed || target.name !== priorTarget
+        : !!priorTarget || !old || !a || !(await equal(old, file, a, b));
+      if (b.isFile() && b.nlink > 1 && !target) links.set(b.ino, { name, changed });
+      if (changed) {
+        check(!entry.startsWith('.wh.'), 'Reserved whiteout name ' + name, status.FAILED_PRECONDITION);
         const h = { name, mode: b.mode & 0o7777, uid: b.uid, gid: b.gid, mtime: epoch ?? b.mtime };
         if (b.isDirectory()) archive.entry({ ...h, type: 'directory' });
         else if (b.isSymbolicLink()) archive.entry({ ...h, type: 'symlink', linkname: await readlink(file) });
         else if (b.isFile()) {
-          const target = links.get(b.ino);
-          if (target) archive.entry({ ...h, type: 'link', linkname: target });
+          if (target) archive.entry({ ...h, type: 'link', linkname: target.name });
           else {
-            if (b.nlink > 1) links.set(b.ino, name);
             const sink = archive.entry({ ...h, type: 'file', size: b.size });
             await pipeline(createReadStream(file), sink as unknown as Writable);
           }

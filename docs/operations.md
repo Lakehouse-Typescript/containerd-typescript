@@ -73,6 +73,11 @@ sockets and recovers an interrupted snapshot swap. Keep live task state and
 the runtime namespace available across daemon restarts. For a cold backup,
 stop tasks, close the daemon and copy the entire data root and state together.
 
+Startup checks saved ingest offsets against their files and clears records
+for missing files. Query `Content.Status` after reconnecting to resume at the
+recovered offset. Delete a task before changing, committing or removing its
+native root filesystem snapshot.
+
 ## Collection
 
 Collection follows image targets, native snapshot parents, container snapshot
@@ -81,6 +86,10 @@ such as `containerd.io/gc.ref.content.0` and
 `containerd.io/gc.ref.snapshot.native`. Open views and active snapshots
 retain their parent chains. Unfinished ingests remain available through
 `Content.ListStatuses` and `Content.Abort`.
+
+Set the lease label `containerd.io/gc.expire` to an RFC 3339 timestamp with a
+time zone, such as `2030-01-01T00:00:00Z`. Collection retains the lease when
+the timestamp is incomplete or invalid.
 
 ```ts
 const preview = await server.collectGarbage('demo');

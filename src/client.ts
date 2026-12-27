@@ -40,11 +40,15 @@ export class ContainerdClient implements Disposable {
   private readonly connection: grpc.Client;
   readonly address: string;
   readonly namespace: string;
-  constructor(private readonly options: ClientOptions = {}) {
+  readonly lease?: string;
+  readonly timeoutMs?: number;
+  constructor(options: ClientOptions = {}) {
     this.address = socketPath(
       options.address ?? process.env.CONTAINERD_ADDRESS ?? '/run/containerd/containerd.sock',
     );
     this.namespace = options.namespace ?? process.env.CONTAINERD_NAMESPACE ?? 'default';
+    this.lease = options.lease;
+    this.timeoutMs = options.timeoutMs;
     this.connection = new grpc.Client('unix:' + this.address, grpc.credentials.createInsecure(), {
       'grpc.max_receive_message_length': 16 * 1024 * 1024,
     });
@@ -61,10 +65,10 @@ export class ContainerdClient implements Disposable {
     const method = methods.get(key);
     if (!method) throw new Error('Unknown RPC ' + key);
     const md = new grpc.Metadata();
-    const lease = opts.lease ?? this.options.lease;
+    const lease = opts.lease ?? this.lease;
     md.set('containerd-namespace', opts.namespace ?? this.namespace);
     if (lease) md.set('containerd-lease', lease);
-    const timeout = opts.timeoutMs ?? this.options.timeoutMs;
+    const timeout = opts.timeoutMs ?? this.timeoutMs;
     const options: grpc.CallOptions = timeout == null ? {} : { deadline: Date.now() + timeout };
     return { method, md, options };
   }
@@ -199,7 +203,12 @@ export class ContainerdClient implements Disposable {
     try {
       return await use({ lease: lease!.id });
     } finally {
-      await this.unary('Leases.Delete', { id: lease!.id });
+      try {
+        await this.unary('Leases.Delete', { id: lease!.id }, { lease: '' });
+      } catch (error) {
+        // Collection may already have released a time-limited lease.
+        if (!(error instanceof Error && 'code' in error && error.code === grpc.status.NOT_FOUND)) throw error;
+      }
     }
   }
 }

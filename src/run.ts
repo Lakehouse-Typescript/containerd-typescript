@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { posix } from 'node:path';
+import { status } from '@grpc/grpc-js';
 import { prepareImage } from './images.js';
 import { check } from './common.js';
 import { ociSpec } from './protocol.js';
@@ -21,9 +23,13 @@ export interface RunOptions extends CallOptions {
 /** Run an OCI bundle to completion and release the task and container on exit. */
 export async function runContainer(client: ContainerdClient, opts: RunOptions) {
   const { id, spec, rootfs, stdin, stdout, stderr, labels, namespace, lease, signal, timeoutMs } = opts;
-  const cleanup = { namespace, timeoutMs: 30_000 };
-  const call = { namespace, lease, signal, timeoutMs };
+  const cleanup = { namespace, lease: '', timeoutMs: 30_000 };
+  // Wait for each creation receipt so cancellation can release owned resources.
+  const create = { namespace, lease, timeoutMs };
+  const call = { ...create, signal };
   const task = { containerId: id };
+  const checkCancellation = () => check(!signal?.aborted, 'Run cancelled', status.CANCELLED);
+  checkCancellation();
   await client.unary(
     'Containers.Create',
     {
@@ -37,11 +43,13 @@ export async function runContainer(client: ContainerdClient, opts: RunOptions) {
         spec: ociSpec(spec),
       },
     },
-    call,
+    create,
   );
   try {
-    await client.unary('Tasks.Create', { ...task, rootfs, stdin, stdout, stderr }, call);
+    checkCancellation();
+    await client.unary('Tasks.Create', { ...task, rootfs, stdin, stdout, stderr }, create);
     try {
+      checkCancellation();
       await client.unary('Tasks.Start', task, call);
       return await client.unary('Tasks.Wait', task, call);
     } catch (error) {
@@ -67,24 +75,37 @@ export interface RunImageOptions extends Omit<RunOptions, 'spec' | 'rootfs' | 's
 export async function runImage(client: ContainerdClient, opts: RunImageOptions) {
   const snapshotter = opts.snapshotter ?? 'native';
   const { parent, config } = await prepareImage(client, opts.image, opts);
-  const args = opts.args?.length ? opts.args : [...(config?.Entrypoint ?? []), ...(config?.Cmd ?? [])];
-  check(args[0] && args.every(s => typeof s === 'string'), 'Supply a command for this image');
-  const user = config?.User || '0:0';
+  const args = opts.args?.length ? opts.args : [...(config.Entrypoint ?? []), ...(config.Cmd ?? [])];
+  check(
+    args[0] && args.every(s => typeof s === 'string' && !s.includes('\0')),
+    'Supply a valid command for this image',
+  );
+  const cwd = opts.cwd ?? (config.WorkingDir || '/');
+  check(posix.isAbsolute(cwd) && !cwd.includes('\0'), 'Use an absolute working directory');
+  const user = config.User || '0:0';
   check(opts.user || /^\d+(:\d+)?$/.test(user), 'Supply numeric uid and gid for a named image user');
-  const [uid, gid = 0] = user.split(':').map(Number);
+  const [uid = 0, gid = 0] = user.split(':').map(Number);
+  const identity = opts.user ?? { uid, gid };
+  for (const id of [identity.uid, identity.gid])
+    check(Number.isInteger(id) && id >= 0 && id <= 0xffffffff, 'Use a 32-bit unsigned UID and GID');
   const env = new Map([['PATH', '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin']]);
-  for (const pair of config?.Env ?? []) {
+  for (const pair of config.Env ?? []) {
     const i = pair.indexOf('=');
     if (i > 0) env.set(pair.slice(0, i), pair.slice(i + 1));
   }
-  for (const [key, value] of Object.entries(opts.env ?? {})) env.set(key, value);
+  for (const [key, value] of Object.entries(opts.env ?? {})) {
+    check(key && !key.includes('=') && typeof value === 'string', 'Invalid environment variable');
+    env.set(key, value);
+  }
+  for (const [key, value] of env)
+    check(!key.includes('\0') && !value.includes('\0'), 'Invalid environment variable');
   const spec = {
     ociVersion: '1.1.0',
     root: { path: 'rootfs' },
     process: {
       args,
-      user: opts.user ?? { uid, gid },
-      cwd: opts.cwd || config?.WorkingDir || '/',
+      user: identity,
+      cwd,
       env: Array.from(env, ([k, v]) => k + '=' + v),
       noNewPrivileges: true,
     },
@@ -114,6 +135,10 @@ export async function runImage(client: ContainerdClient, opts: RunImageOptions) 
   try {
     return await runContainer(client, { ...opts, spec, snapshotKey: key, snapshotter, rootfs: mounts });
   } finally {
-    await client.unary('Snapshots.Remove', { key, snapshotter }, { namespace: opts.namespace, timeoutMs: 30000 });
+    await client.unary(
+      'Snapshots.Remove',
+      { key, snapshotter },
+      { namespace: opts.namespace, lease: '', timeoutMs: 30000 },
+    );
   }
 }

@@ -14,8 +14,22 @@ export interface CollectionPlan {
   mounts?: string[];
 }
 
+function hasExpired(value: string | undefined, now: number) {
+  // Date.parse also accepts short numbers and normalizes invalid calendar days.
+  // Only a complete RFC 3339 timestamp should release a lease.
+  if (
+    !value ||
+    !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(value)
+  )
+    return false;
+  const date = value.slice(0, 10);
+  const time = Date.parse(value);
+  return time < now && new Date(date).toISOString().startsWith(date);
+}
+
 function plan(db: Store, ns: string, collectMounts: boolean): CollectionPlan {
-  const expired: string[] = [];
+  const now = Date.now();
+  const expired = new Set<string>();
   const edges = new Map<string, Set<string>>();
   const retained = new Set<string>();
   function link(from: string, to: string) {
@@ -33,8 +47,8 @@ function plan(db: Store, ns: string, collectMounts: boolean): CollectionPlan {
     }
   }
   for (const lease of db.list(ns, 'lease')) {
-    if (Date.parse(lease.labels['containerd.io/gc.expire'] ?? '') <= Date.now()) {
-      expired.push(lease.id);
+    if (hasExpired(lease.labels['containerd.io/gc.expire'], now)) {
+      expired.add(lease.id);
       continue;
     }
     for (const item of lease.resources) {
@@ -63,7 +77,7 @@ function plan(db: Store, ns: string, collectMounts: boolean): CollectionPlan {
   const mounts = db.list(ns, 'mount');
   for (const mount of mounts) {
     const key = 'mount:' + mount.name;
-    if (!collectMounts || !mount.lease || (!expired.includes(mount.lease) && db.find(ns, 'lease', mount.lease)))
+    if (!collectMounts || !mount.lease || (!expired.has(mount.lease) && db.find(ns, 'lease', mount.lease)))
       retained.add(key);
     if (mount.info) labels(key, mount.info.labels);
   }
@@ -82,7 +96,7 @@ function plan(db: Store, ns: string, collectMounts: boolean): CollectionPlan {
   return {
     namespace: ns,
     ...(unused.length ? { mounts: unused } : {}),
-    leases: expired,
+    leases: [...expired],
     content: content.map(c => c.digest).filter(id => !retained.has('content:' + id)),
     snapshots: snapshots.map(s => s.name).filter(id => !retained.has('snapshot:' + id)),
   };

@@ -29,7 +29,20 @@ export class Content {
     mkdirSync(join(this.dir, 'blobs'), { recursive: true, mode: 0o700 });
   }
   recover() {
-    const ingests = new Set(this.db.all('ingest').map(item => item.file));
+    const ingests = new Set<string>();
+    for (const { name: ns } of this.db.list('', 'namespace')) {
+      for (const item of this.db.list(ns, 'ingest')) {
+        const file = statSync(item.file, { throwIfNoEntry: false });
+        if (!file) {
+          this.db.transaction(() => this.forget(ns, item.ref));
+          continue;
+        }
+        ingests.add(item.file);
+        // A crash can separate a write or truncate from its SQLite update.
+        const offset = String(file.size);
+        if (offset !== item.offset) this.db.put(ns, 'ingest', item.ref, { ...item, offset });
+      }
+    }
     for (const name of readdirSync(join(this.dir, 'ingest'))) {
       const path = join(this.dir, 'ingest', name);
       if (/^[a-f0-9-]{36}$/.test(name) && !ingests.has(path)) rmSync(path, { force: true });
@@ -70,12 +83,22 @@ export class Content {
     };
     const path = this.path(id);
     const existing = this.db.find(ns, 'content', id);
-    if (!existsSync(path)) linkSync(file, path);
-    this.db.transaction(() => {
-      if (!existing) this.db.put(ns, 'content', id, info);
-      if (ref) this.forget(ns, ref);
-      this.db.track(ctx, 'content', id);
-    });
+    let linked = false;
+    try {
+      this.db.transaction(() => {
+        this.db.track(ctx, 'content', id);
+        if (ref) this.forget(ns, ref);
+        if (!existing) this.db.put(ns, 'content', id, info);
+        if (!existsSync(path)) {
+          linkSync(file, path);
+          linked = true;
+        }
+      });
+    } catch (error) {
+      // A retry can truncate the ingest. Undo only the link made by this commit.
+      if (linked) rmSync(path, { force: true });
+      throw error;
+    }
     rmSync(file, { force: true });
     if (!existing) this.events.publish(ns, '/content/create', 'ContentCreate', info);
     return existing ?? info;
@@ -100,8 +123,7 @@ export class Content {
         }
         check(!req.ref || !current || req.ref === current.ref, 'Reference changed during write');
         const expected = req.expected || current?.expected || '';
-        const total = integer(req.total) || Number(current?.total ?? 0);
-        check(total >= 0, 'Negative total size');
+        const total = Math.max(0, integer(req.total)) || Number(current?.total ?? 0);
         if (expected) {
           digest(expected);
           if (this.db.find(ns, 'content', expected)) {
@@ -139,7 +161,7 @@ export class Content {
           handle ??= await open(current.file, 'r+');
           algorithm = nextAlgorithm;
           hash = createHash(algorithm);
-          for await (const bytes of createReadStream(current.file)) hash.update(bytes);
+          for await (const bytes of createReadStream(current.file, { signal: ctx.signal })) hash.update(bytes);
           current.offset = String((await handle.stat()).size);
         }
         current.total = String(total);

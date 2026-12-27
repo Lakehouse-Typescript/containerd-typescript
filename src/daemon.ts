@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { commandName, printVersion, reportError } from './cli.js';
 
@@ -28,7 +28,7 @@ async function run() {
   if (values.version) return printVersion(cli);
   const root = values.root ?? join(process.env.XDG_DATA_HOME ?? join(homedir(), '.local/share'), 'containerd-typescript');
   const state = values.state ?? join(root, 'state');
-  const address = values.address ?? process.env.CONTAINERD_ADDRESS ?? join(state, 'containerd.sock');
+  const address = values.address ?? process.env.CONTAINERD_ADDRESS ?? resolve(state, 'containerd.sock');
   const { startContainerd } = await import('./server.js');
   const server = await startContainerd({ root, state, address, runtime: !values['metadata-only'],
     debug: values.debug ? message => console.error(message) : undefined });

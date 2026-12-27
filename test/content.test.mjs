@@ -1,3 +1,5 @@
+import { appendFile, readdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buffer } from 'node:stream/consumers';
@@ -105,4 +107,40 @@ test('source errors before first write and RPC deadlines reject without an unhan
   await assert.rejects(c.writeBlob(failed()), /input failed/);
   await assert.rejects(c.writeBlob(idle(), { timeoutMs: 10 }), code(status.DEADLINE_EXCEEDED));
   assert.equal((await c.writeBlob(Buffer.from('next'))).digest, digest('next'));
+});
+
+test('a failed commit cannot alias a mutable ingest to a published digest', async t => {
+  const { client: c } = await setup(t);
+  const ref = 'retry';
+  await c.unary('Leases.Create', { id: 'short' });
+  const stream = c.duplex('Content.Write', { lease: 'short' });
+  const replies = stream[Symbol.asyncIterator]();
+  stream.write({ ref, action: 'WRITE', data: Buffer.from('one') });
+  assert.equal((await replies.next()).value.offset, '3');
+  await c.unary('Leases.Delete', { id: 'short' });
+  stream.end({ action: 'COMMIT', offset: '3' });
+  await assert.rejects(replies.next(), code(status.NOT_FOUND));
+  await c.writeBlob(Buffer.from('two'), { ref });
+  await c.writeBlob(Buffer.from('one'));
+  assert.equal(String(await buffer(c.readBlob(digest('one')))), 'one');
+  assert.equal(String(await buffer(c.readBlob(digest('two')))), 'two');
+});
+
+test('restart reconciles ingest status with bytes persisted before a crash', async t => {
+  const app = await setup(t);
+  const ref = 'interrupted';
+  const stream = app.client.duplex('Content.Write');
+  stream.end({ action: 'WRITE', ref, data: Buffer.from('one') });
+  await collect(stream);
+  await app.server.close();
+  const dir = join(app.config.root, 'content/ingest');
+  const [file] = await readdir(dir);
+  await appendFile(join(dir, file), 'two');
+  await app.restart();
+  const c = app.client;
+  assert.equal((await c.unary('Content.Status', { ref })).status.offset, '6');
+  assert.equal((await c.unary('Content.ListStatuses', {})).statuses[0].offset, '6');
+  const resumed = c.duplex('Content.Write');
+  resumed.end({ ref, action: 'COMMIT', offset: '6', data: Buffer.from('three'), total: '-1' });
+  assert.equal((await collect(resumed))[0].digest, digest('onetwothree'));
 });

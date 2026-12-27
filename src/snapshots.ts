@@ -53,6 +53,13 @@ export class Snapshots {
   }
   private ensureDetached(ns: string, key: string) {
     check(
+      !this.db
+        .list(ns, 'container')
+        .some(c => c.snapshotter === 'native' && c.snapshotKey === key && this.db.find(ns, 'task', c.id)),
+      'Snapshot belongs to a task',
+      status.FAILED_PRECONDITION,
+    );
+    check(
       !this.db.list(ns, 'mount').some(m => m.snapshot === key),
       'Deactivate the snapshot mount first',
       status.FAILED_PRECONDITION,
@@ -182,11 +189,6 @@ export class Snapshots {
           check(
             !db.list(ns, 'snapshot').some(s => s.parent === key),
             'Snapshot has children',
-            status.FAILED_PRECONDITION,
-          );
-          check(
-            !db.list(ns, 'container').some(c => c.snapshotKey === key && db.find(ns, 'task', c.id)),
-            'Snapshot belongs to a task',
             status.FAILED_PRECONDITION,
           );
           db.transaction(() => {

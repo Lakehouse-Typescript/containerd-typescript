@@ -5,8 +5,8 @@ import { readFile, copyFile, mkdtemp, mkdir, writeFile, rm } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { ContainerdClient, startContainerd, ociSpec, unpack } from '../../dist/index.js';
-import { waitFor } from '../helpers.mjs';
+import { ContainerdClient, startContainerd, ociSpec, runImage, status, unpack } from '../../dist/index.js';
+import { code, waitFor } from '../helpers.mjs';
 
 const run = promisify(execFile);
 const dir = await mkdtemp(join(tmpdir(), 'ct-run-'));
@@ -75,6 +75,53 @@ try {
   await cli('images', 'import', bundle);
   assert.equal((await cli('run', name, 'from-image')).stdout, 'hello world\n');
   await assert.rejects(cli('run', name, 'from-image', '--', '/busybox', 'sh', '-c', 'exit 23'), { code: 23 });
+  assert.equal((await cli('snapshots', 'list', '--quiet', 'kind==active')).stdout, '');
+  const abort = new AbortController();
+  const running = runImage(client, {
+    id: 'cancel',
+    image: name,
+    args: ['/busybox', 'sleep', '60'],
+    signal: abort.signal,
+  });
+  const stopped = assert.rejects(running, code(status.CANCELLED));
+  try {
+    await waitFor(async () =>
+      (await client.unary('Tasks.List', {})).tasks.some(task => task.id === 'cancel' && task.status === 'RUNNING'),
+    );
+    const { container } = await client.unary('Containers.Get', { id: 'cancel' });
+    const snapshot = { snapshotter: 'native', key: container.snapshotKey };
+    await assert.rejects(
+      client.unary('Snapshots.Commit', { ...snapshot, name: 'busy' }),
+      code(status.FAILED_PRECONDITION),
+    );
+    await assert.rejects(client.unary('Snapshots.Remove', snapshot), code(status.FAILED_PRECONDITION));
+    await assert.rejects(
+      client.unary('Containers.Update', {
+        container: { id: 'cancel' },
+        updateMask: { paths: ['snapshot_key'] },
+      }),
+      code(status.FAILED_PRECONDITION),
+    );
+  } finally {
+    abort.abort();
+    await stopped;
+  }
+  assert.deepEqual(await client.listContainers(), []);
+  assert.equal((await cli('snapshots', 'list', '--quiet', 'kind==active')).stdout, '');
+  const early = new AbortController();
+  const startIndex = log.length;
+  const creating = runImage(client, {
+    id: 'early',
+    image: name,
+    args: ['/busybox', 'sleep', '60'],
+    signal: early.signal,
+  });
+  const cancelled = assert.rejects(creating, code(status.CANCELLED));
+  await waitFor(() => log.slice(startIndex).some(line => line.startsWith('Tasks.Create ')));
+  early.abort();
+  await cancelled;
+  assert.deepEqual(await client.listContainers(), []);
+  assert.deepEqual((await client.unary('Tasks.List', {})).tasks, []);
   assert.equal((await cli('snapshots', 'list', '--quiet', 'kind==active')).stdout, '');
   const id = 'long-lived',
     task = { containerId: id };

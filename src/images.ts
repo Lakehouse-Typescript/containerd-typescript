@@ -8,25 +8,26 @@ import { pipeline } from 'node:stream/promises';
 import { buffer } from 'node:stream/consumers';
 import * as tar from 'tar-stream';
 import { status } from '@grpc/grpc-js';
-import { check, digest, RpcError } from './common.js';
+import { check, digest } from './common.js';
 import type { ContainerdClient, CallOptions } from './client.js';
 import type { Descriptor } from './api.js';
+import {
+  childrenOf,
+  document,
+  hostPlatform,
+  isManifest,
+  matches,
+  maxDocument,
+  parseConfig,
+  parseManifest,
+  selectManifest,
+  validate,
+  type ImageDescriptor,
+  type Platform,
+} from './image-document.js';
 
+export type { ImageDescriptor } from './image-document.js';
 const indexType = 'application/vnd.oci.image.index.v1+json';
-const maxDocument = 16 * 1024 * 1024;
-type Platform = { os: string; architecture: string; variant?: string };
-export interface ImageDescriptor {
-  digest: string;
-  mediaType: string;
-  size: number;
-  annotations?: Record<string, string>;
-  platform?: Platform;
-}
-interface Manifest {
-  layers: ImageDescriptor[];
-  config: ImageDescriptor;
-  manifests?: ImageDescriptor[];
-}
 interface ImageOptions extends CallOptions {
   snapshotter?: string;
   platform?: Platform;
@@ -41,14 +42,6 @@ export interface ImportOptions extends ImageOptions {
   maxBytes?: number;
 }
 
-function matches(item: ImageDescriptor, platform: Platform) {
-  return (
-    !item.platform ||
-    (item.platform.os === platform.os &&
-      item.platform.architecture === platform.architecture &&
-      (!platform.variant || item.platform.variant === platform.variant))
-  );
-}
 function descriptor(input: Descriptor): ImageDescriptor {
   return { ...input, size: Number(input.size) };
 }
@@ -61,18 +54,7 @@ export function hasCode(error: unknown, code: status) {
 function checksum(data: string | Buffer) {
   return 'sha256:' + createHash('sha256').update(data).digest('hex');
 }
-function validate(desc: ImageDescriptor) {
-  check(desc?.mediaType && Number.isSafeInteger(desc.size) && desc.size >= 0, 'Invalid image descriptor');
-  digest(desc.digest);
-}
-function document(data: Buffer) {
-  try {
-    return JSON.parse(data.toString());
-  } catch {
-    throw new RpcError(status.INVALID_ARGUMENT, 'Invalid JSON in image');
-  }
-}
-async function readJson(client: ContainerdClient, desc: ImageDescriptor, opts: CallOptions) {
+export async function readJson(client: ContainerdClient, desc: ImageDescriptor, opts: CallOptions) {
   validate(desc);
   check(desc.size <= maxDocument, 'Image document is too large', status.RESOURCE_EXHAUSTED);
   const data = await buffer(client.readBlob(desc.digest, { ...opts, size: desc.size + 1 }));
@@ -85,30 +67,21 @@ export async function unpackImage(client: ContainerdClient, name: string, opts: 
 }
 
 export async function prepareImage(client: ContainerdClient, name: string, opts: ImageOptions = {}) {
-  const platform = opts.platform ?? {
-    os: process.platform,
-    architecture: process.arch === 'x64' ? 'amd64' : process.arch,
-  };
   const snapshotter = opts.snapshotter || 'native';
   const { image } = await client.unary('Images.Get', { name }, opts);
-  let target = descriptor(image!.target!);
-  let manifest: Manifest = await readJson(client, target, opts);
-  for (let depth = 0; manifest.manifests; depth++) {
-    check(depth < 16, 'Image index nesting exceeds 16');
-    const selected = manifest.manifests.find(item => matches(item, platform));
-    check(selected, 'No image for ' + platform.os + '/' + platform.architecture, status.NOT_FOUND);
-    target = selected;
-    manifest = await readJson(client, target, opts);
-  }
-  const config = await readJson(client, manifest.config, opts);
-  const ids = config.rootfs?.diff_ids;
-  check(
-    Array.isArray(ids) && Array.isArray(manifest.layers) && ids.length === manifest.layers.length,
-    'Image layer count mismatch',
+  const read = (desc: ImageDescriptor) => readJson(client, desc, opts);
+  const { manifest, config: selectedConfig } = await selectManifest(
+    opts.platform ?? hostPlatform,
+    async (desc = descriptor(image!.target!)) => ({
+      manifest: parseManifest(await read(desc), desc.mediaType),
+      value: undefined,
+    }),
+    read,
   );
+  const { ids, config } = parseConfig(selectedConfig ?? (await read(manifest.config)), manifest.layers.length);
   let parent = '';
   for (const [i, layer] of manifest.layers.entries()) {
-    const diffId = digest(ids[i]);
+    const diffId = ids[i]!;
     const chain = parent ? checksum(parent + ' ' + diffId) : diffId;
     try {
       const { info } = await client.unary('Snapshots.Stat', { snapshotter, key: chain }, opts);
@@ -127,7 +100,11 @@ export async function prepareImage(client: ContainerdClient, name: string, opts:
         await client.unary('Snapshots.Commit', { snapshotter, name: chain, key }, opts);
       } catch (error) {
         await client
-          .unary('Snapshots.Remove', { snapshotter, key }, { ...opts, signal: undefined })
+          .unary(
+            'Snapshots.Remove',
+            { snapshotter, key },
+            { namespace: opts.namespace, lease: '', timeoutMs: 30_000 },
+          )
           .catch(() => {});
         if (!hasCode(error, status.ALREADY_EXISTS)) throw error;
       }
@@ -145,18 +122,7 @@ export async function prepareImage(client: ContainerdClient, name: string, opts:
       opts,
     );
   }
-  return {
-    parent,
-    config: config.config as
-      | {
-          User?: string;
-          Env?: string[];
-          WorkingDir?: string;
-          Entrypoint?: string[];
-          Cmd?: string[];
-        }
-      | undefined,
-  };
+  return { parent, config };
 }
 
 async function stage(source: AsyncIterable<Uint8Array>, dir: string, limit: number, signal?: AbortSignal) {
@@ -228,12 +194,11 @@ export async function importImages(
       if (records.has(desc.digest)) return;
       const labels: Record<string, string> = {};
       records.set(desc.digest, labels);
-      if (!/(index|manifest|manifest\.list)\.v[12]\+json$/.test(desc.mediaType)) return;
+      if (!isManifest(desc.mediaType)) return;
       check(item.size <= maxDocument, 'Image document is too large', status.RESOURCE_EXHAUSTED);
-      const json = document(await readFile(item.file));
-      check(json?.schemaVersion === 2, 'Expected image schema version 2');
-      const children: ImageDescriptor[] = json.manifests ?? [json.config, ...(json.layers ?? [])];
-      check(Array.isArray(children) && children.length, 'Image document is empty');
+      const json = parseManifest(document(await readFile(item.file)), desc.mediaType);
+      const children = childrenOf(json);
+      check(children.length, 'Image document is empty');
       for (const [i, child] of children.entries()) {
         await visit(child, depth + 1);
         labels['containerd.io/gc.ref.content.' + i] = child.digest;
@@ -286,7 +251,8 @@ export async function importImages(
           opts,
         );
       }
-      if (opts.unpack && (!opts.platform || matches(target, opts.platform))) await unpackImage(client, name, opts);
+      if (opts.unpack && (!target.platform || matches(target.platform, opts.platform ?? hostPlatform)))
+        await unpackImage(client, name, opts);
     }
     return [...targets.keys()];
   } finally {
@@ -307,9 +273,9 @@ export async function* exportImages(
     if (exported.has(desc.digest)) return;
     check(depth <= 16, 'Image index nesting exceeds 16');
     exported.add(desc.digest);
-    if (/(index|manifest|manifest\.list)\.v[12]\+json$/.test(desc.mediaType)) {
-      const json = await readJson(client, desc, opts);
-      for (const child of json.manifests ?? [json.config, ...json.layers]) await append(child, depth + 1);
+    if (isManifest(desc.mediaType)) {
+      const json = parseManifest(await readJson(client, desc, opts), desc.mediaType);
+      for (const child of childrenOf(json)) await append(child, depth + 1);
     }
     const sink = output.entry({
       name: 'blobs/' + desc.digest.replace(':', '/'),

@@ -1,4 +1,4 @@
-import { status } from '@grpc/grpc-js';
+import { Metadata, status, type ServiceError } from '@grpc/grpc-js';
 import type { Any } from './api.js';
 import { ContainerdClient, exportImages, importImages, pullImage, pushImage } from './client.js';
 import { pack } from './protocol.js';
@@ -8,13 +8,18 @@ import { check, RpcError, type Handlers } from './common.js';
 const transfer = 'containerd.types.transfer.';
 function message(data: Any | null, type: string) {
   check(data?.type_url.split('/').at(-1) === type, 'Expected ' + type, status.UNIMPLEMENTED);
-  return decode(type, data.value);
+  try {
+    return decode(type, data.value);
+  } catch {
+    throw new RpcError(status.INVALID_ARGUMENT, 'Invalid ' + type);
+  }
 }
 
 // One message can be outstanding. The sender continues after gRPC has drained it.
 class Channel {
   private pending?: { item: Any; resolve: () => void; reject: (error: Error) => void };
   private wake?: () => void;
+  private cancelRead?: (error: Error) => void;
   private closed = false;
   claimed = false;
   constructor(private readonly source: AsyncIterator<Any>) {}
@@ -27,8 +32,22 @@ class Channel {
   }
   close() {
     this.closed = true;
-    this.pending?.reject(new RpcError(status.CANCELLED, 'Stream closed'));
+    const error = new RpcError(status.CANCELLED, 'Stream closed');
+    this.pending?.reject(error);
+    this.cancelRead?.(error);
     this.wake?.();
+  }
+  // The transfer RPC may end while its separate data stream is still open.
+  private async receive() {
+    check(!this.closed, 'Stream closed', status.CANCELLED);
+    try {
+      return await new Promise<IteratorResult<Any>>((resolve, reject) => {
+        this.cancelRead = reject;
+        this.source.next().then(resolve, reject);
+      });
+    } finally {
+      this.cancelRead = undefined;
+    }
   }
   async *outgoing() {
     while (!this.closed) {
@@ -50,7 +69,7 @@ class Channel {
         await this.send(pack(transfer + 'WindowUpdate', { update: 65536 }));
         remaining += 65536;
       }
-      const chunk = await this.source.next();
+      const chunk = await this.receive();
       if (chunk.done) return;
       const bytes = message(chunk.value, transfer + 'Data').data as Buffer;
       check(bytes.length <= remaining, 'Transfer exceeded receive window');
@@ -63,7 +82,7 @@ class Channel {
     for await (const chunk of source) {
       for (let offset = 0; offset < chunk.length;) {
         if (!remaining) {
-          const update = await this.source.next();
+          const update = await this.receive();
           check(!update.done, 'Receiver closed early', status.CANCELLED);
           remaining = message(update.value, transfer + 'WindowUpdate').update;
           check(remaining > 0, 'Invalid transfer window');
@@ -86,7 +105,8 @@ export function transfers(address: string): Handlers {
       check(!first.done, 'Missing stream registration');
       const { id } = message(first.value, 'containerd.services.streaming.v1.StreamInit');
       const key = ns + '/' + id;
-      check(id && !registry.has(key), 'Stream name already registered', status.ALREADY_EXISTS);
+      check(id, 'Stream name required');
+      check(!registry.has(key), 'Stream name already registered', status.ALREADY_EXISTS);
       const channel = new Channel(source);
       registry.set(key, channel);
       const close = () => channel.close();
@@ -166,6 +186,12 @@ export function transfers(address: string): Handlers {
           await writer.write(exportImages(client, names, { signal }));
         } else throw new RpcError(status.UNIMPLEMENTED, 'Use OCI image archives or local registry transfer');
         return {};
+      } catch (error) {
+        if (error instanceof Error && 'metadata' in error && error.metadata instanceof Metadata) {
+          const { code, details } = error as ServiceError;
+          throw new RpcError(code, details);
+        }
+        throw error;
       } finally {
         signal.removeEventListener('abort', stop);
         stop();

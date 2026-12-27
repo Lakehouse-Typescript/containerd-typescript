@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { link, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createWriteStream, createReadStream } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { pipeline } from 'node:stream/promises';
@@ -63,6 +63,21 @@ function required(arg: string | undefined, what: string) {
 function print(value: unknown) { console.log(JSON.stringify(value, null, 2)); }
 async function output(bytes: AsyncIterable<Buffer>) {
   for await (const chunk of bytes) if (!process.stdout.write(chunk)) await once(process.stdout, 'drain');
+}
+async function* input(file?: string) {
+  yield* file && file !== '-' ? createReadStream(file) : process.stdin;
+}
+async function saveArchive(file: string, archive: AsyncIterable<Buffer>) {
+  if (file === '-') return output(archive);
+  const dir = await mkdtemp(join(dirname(file), '.ctr-export-'));
+  try {
+    const temp = join(dir, 'archive');
+    await pipeline(archive, createWriteStream(temp, { flags: 'wx' }));
+    // Publish only complete archives and preserve any existing destination.
+    await link(temp, file);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 async function main() {
   const { values: flags, positionals } = parseArgs({ allowPositionals: true, options: {
@@ -175,8 +190,7 @@ async function main() {
       }
       case 'content info': return print((await client.unary('Content.Info', { digest: key() })).info);
       case 'content ingest': {
-        const file = args[1];
-        const result = await client.writeBlob(file && file !== '-' ? createReadStream(file) : process.stdin, { ref: key() });
+        const result = await client.writeBlob(input(args[1]), { ref: key() });
         return console.log(result.digest);
       }
       case 'content get': return await output(client.readBlob(key()));
@@ -187,15 +201,13 @@ async function main() {
         plainHTTP: flags['plain-http'], unpack: !flags['no-unpack'] })));
       case 'images push': return console.log(await pushImage(client, key(), { name: args[1], plainHTTP: flags['plain-http'] }));
       case 'images import': {
-        const source = key() === '-' ? process.stdin : createReadStream(key());
+        const source = input(key());
         const names = await client.withLease(opts => importImages(client, source, { ...opts, ...snap,
           unpack: !flags['no-unpack'], prefix: flags['base-name'], indexName: flags['index-name'] }));
         return list(names, name => name);
       }
       case 'images export': {
-        const archive = exportImages(client, args.slice(1));
-        if (key() === '-') return await output(archive);
-        await pipeline(archive, createWriteStream(key(), { flags: 'wx' })); return;
+        return await saveArchive(key(), exportImages(client, args.slice(1)));
       }
       case 'images unpack': return console.log(await unpackImage(client, key(), snap));
       case 'images tag': {
