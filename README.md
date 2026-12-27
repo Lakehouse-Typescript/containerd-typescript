@@ -67,7 +67,9 @@ The client reads `CONTAINERD_ADDRESS` and `CONTAINERD_NAMESPACE`.
 The [SDK guide](docs/sdk.md) shows how to embed the daemon, subscribe to
 events, manage leases and use typed RPCs.
 
-Pass `{ signal }` to a unary call such as `client.version({ signal })`. Caller cancellation preserves both the gRPC `status.CANCELLED` code and the original abort reason in `error.cause`.
+Pass `{ signal }` to `client.version`, `unary`, `stream` or `duplex`.
+Caller cancellation preserves the gRPC `status.CANCELLED` code and the
+original abort reason in `error.cause`.
 
 ## Install a local build
 

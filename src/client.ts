@@ -1,5 +1,6 @@
 import * as grpc from '@grpc/grpc-js';
 import { randomUUID } from 'node:crypto';
+import { errorMonitor } from 'node:events';
 import type { RPC, ContentWriteContentResponse } from './api.js';
 import { methods, socketPath, type Method, type Request, type Response } from './protocol.js';
 export { ociSpec, pack, unpack } from './protocol.js';
@@ -25,11 +26,23 @@ export interface CallOptions {
   namespace?: string;
 }
 
+function preserveReason(error: grpc.ServiceError, signal?: AbortSignal) {
+  if (error.code === grpc.status.CANCELLED && signal?.aborted) {
+    Object.defineProperty(error, 'cause', { value: signal.reason, configurable: true, writable: true });
+  }
+}
+
 function cancelOnAbort(
   call: grpc.ClientUnaryCall | grpc.ClientReadableStream<unknown> | grpc.ClientDuplexStream<unknown, unknown>,
   signal?: AbortSignal,
 ) {
   if (!signal) return;
+  // Unary calls deliver errors to their callback. Streams emit them before status.
+  if ('readable' in call) {
+    const onError = (error: grpc.ServiceError) => preserveReason(error, signal);
+    call.once(errorMonitor, onError);
+    call.once('status', () => call.removeListener(errorMonitor, onError));
+  }
   const cancel = () => call.cancel();
   if (signal.aborted) return cancel();
   signal.addEventListener('abort', cancel, { once: true });
@@ -85,9 +98,7 @@ export class ContainerdClient implements Disposable {
         options,
         (error, value) => {
           if (!error) return resolve(value as Response<K>);
-          if (error.code === grpc.status.CANCELLED && opts.signal?.aborted) {
-            Object.defineProperty(error, 'cause', { value: opts.signal.reason, configurable: true, writable: true });
-          }
+          preserveReason(error, opts.signal);
           reject(error);
         },
       );

@@ -175,8 +175,9 @@ test('event subscriptions select namespace, topic and decoded fields and cancel 
   const { value } = await result;
   assert.equal(value.namespace, 'blue');
   assert.equal(unpack(value.event).id, 'ok');
-  controller.abort();
-  await assert.rejects(iter.next(), code(status.CANCELLED));
+  const reason = new Error('Subscription ended');
+  controller.abort(reason);
+  await assert.rejects(iter.next(), error => error.code === status.CANCELLED && error.cause === reason);
   await assert.rejects(
     c.unary('Events.Publish', { topic: 'missing-slash', event }),
     code(status.INVALID_ARGUMENT),
@@ -257,5 +258,16 @@ test('cancelled unary calls keep the gRPC status and the original abort reason',
     client.version({ signal: AbortSignal.abort(reason) }),
     error => error.code === status.CANCELLED && error.cause === reason,
   );
+  assert.ok((await client.version()).version);
+});
+
+test('cancelled duplex calls keep the same cause as unary and streaming calls', async t => {
+  const { client } = await setup(t);
+  const controller = new AbortController();
+  const reason = new Error('Upload ended');
+  const stream = client.duplex('Content.Write', { signal: controller.signal });
+  const next = stream[Symbol.asyncIterator]().next();
+  controller.abort(reason);
+  await assert.rejects(next, error => error.code === status.CANCELLED && error.cause === reason);
   assert.ok((await client.version()).version);
 });
