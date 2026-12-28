@@ -2,7 +2,7 @@
 
 Manage OCI images, snapshots and Linux containers with a TypeScript daemon, gRPC client and command line. Connect to an existing containerd socket or start a local daemon in Node.js 22.15+.
 
-[`containerd-typescript` on npm](https://www.npmjs.com/package/containerd-typescript) · [Features](https://github.com/Lakehouse-Typescript/containerd-typescript/blob/main/FEATURES.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs)
+Node.js 22.15+ · [`containerd-typescript` on npm](https://www.npmjs.com/package/containerd-typescript) · [Quick start](#quick-start) · [Features](https://github.com/Lakehouse-Typescript/containerd-typescript/blob/main/FEATURES.md) · [Guide](https://github.com/Lakehouse-Typescript/containerd-typescript/blob/main/GUIDE.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE)
 
 ## Quick start
 
@@ -29,5 +29,3 @@ When you finish, run `kill "$pid" && wait "$pid"`. The data remains in `$work/ro
 To [run an OCI image](https://github.com/Lakehouse-Typescript/containerd-typescript/blob/main/GUIDE.md#run-an-oci-image), use a Linux host with GNU `cp`, `containerd-shim-runc-v2` and `runc`. The [operations guide](docs/operations.md) covers host permissions.
 
 [Image and SDK examples](https://github.com/Lakehouse-Typescript/containerd-typescript/blob/main/GUIDE.md) · [CLI](docs/cli.md) · [SDK reference](docs/sdk.md) · [Development](docs/development.md)
-
-[Apache 2.0](LICENSE)
