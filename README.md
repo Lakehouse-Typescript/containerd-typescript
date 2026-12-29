@@ -1,12 +1,12 @@
-# containerd TypeScript — OCI images and Linux containers
+# containerd TypeScript
 
-Manage OCI images, snapshots and Linux containers with a TypeScript daemon, gRPC client and command line. Connect to an existing containerd socket or start a local daemon in Node.js 22.15+.
+Manage OCI images, snapshots and Linux containers from Node.js. The CLI and gRPC client can use an existing containerd socket or talk to the TypeScript daemon on your machine.
 
 Node.js 22.15+ · [`containerd-typescript` on npm](https://www.npmjs.com/package/containerd-typescript) · [Quick start](#quick-start) · [Features](https://github.com/Lakehouse-Typescript/containerd-typescript/blob/main/FEATURES.md) · [Guide](https://github.com/Lakehouse-Typescript/containerd-typescript/blob/main/GUIDE.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE)
 
 ## Quick start
 
-On Linux, build the checkout and run a local daemon with its own storage directory and socket. The client creates a namespace and stores a short greeting.
+Store a greeting in a `demo` namespace and read it back. Run these commands from the repository root on Linux. The daemon gets its own socket and storage directory.
 
 ```sh
 npm ci
@@ -22,10 +22,12 @@ id=$(printf 'hello\n' | node dist/ctr.js -n demo content ingest greeting)
 node dist/ctr.js -n demo content get "$id"
 ```
 
-The last command prints `hello`. The digest in `$id` identifies the stored bytes. To try the [SDK example](https://github.com/Lakehouse-Typescript/containerd-typescript/blob/main/GUIDE.md#use-the-sdk), keep the daemon running in this shell.
+`content ingest` returns a digest in `$id`. The final command uses that digest to retrieve the original bytes and prints `hello`.
 
-When you finish, run `kill "$pid" && wait "$pid"`. The data remains in `$work/root`. Start the daemon with the same paths and socket address to read the greeting again.
+To try the [SDK example](https://github.com/Lakehouse-Typescript/containerd-typescript/blob/main/GUIDE.md#use-the-sdk), keep the daemon running in this shell.
 
-To [run an OCI image](https://github.com/Lakehouse-Typescript/containerd-typescript/blob/main/GUIDE.md#run-an-oci-image), use a Linux host with GNU `cp`, `containerd-shim-runc-v2` and `runc`. The [operations guide](docs/operations.md) covers host permissions.
+When you’re done, stop the daemon with `kill "$pid" && wait "$pid"`. The greeting stays in `$work/root`, so you can read it again after restarting the daemon with the same paths and socket address.
+
+To [run an OCI image](https://github.com/Lakehouse-Typescript/containerd-typescript/blob/main/GUIDE.md#run-an-oci-image), use a Linux host with GNU `cp`, `containerd-shim-runc-v2` from containerd 2.4 and `runc`. The [operations guide](docs/operations.md) covers host permissions.
 
 [Image and SDK examples](https://github.com/Lakehouse-Typescript/containerd-typescript/blob/main/GUIDE.md) · [CLI](docs/cli.md) · [SDK reference](docs/sdk.md) · [Development](docs/development.md)

@@ -53,6 +53,10 @@ Image options:
   --snapshotter NAME      Choose a snapshotter (default native)
 
 Use - for an archive on stdin or stdout.`);
+  if (!group) console.log(`
+Examples:
+  ${cli} --address "$PWD/demo.sock" health
+  ${cli} --namespace default images list`);
   if (!group || group === 'version') console.log(`\nUse ${cli} version to query the daemon version.`);
 }
 

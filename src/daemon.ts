@@ -16,7 +16,10 @@ Options:
   --metadata-only     Serve metadata without starting a runtime
   --debug             Print diagnostic messages to stderr
   -h, --help          Show this help
-  -v, --version       Print the package version`;
+  -v, --version       Print the package version
+
+Example:
+  ${cli} --metadata-only --root ./demo-data --address "$PWD/demo.sock"`;
 
 async function run() {
   const { values } = parseArgs({ options: {
