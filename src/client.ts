@@ -229,6 +229,6 @@ export class ContainerdClient implements Disposable {
     }
   }
 }
-export { importImages, exportImages, unpackImage, type ImportOptions, type ImageDescriptor } from './images.js';
+export { importImages, exportImages, unpackImage, type ImportOptions, type ImageDescriptor } from './images/images.js';
 export { runContainer, runImage, type RunOptions, type RunImageOptions } from './run.js';
-export { pullImage, pushImage, type RegistryOptions } from './registry.js';
+export { pullImage, pushImage, type RegistryOptions } from './images/registry.js';

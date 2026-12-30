@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
 import { status } from '@grpc/grpc-js';
-import { prepareImage } from './images.js';
+import { prepareImage } from './images/images.js';
 import { check } from './common.js';
 import { ociSpec } from './protocol.js';
 import type { ContainerdClient, CallOptions } from './client.js';

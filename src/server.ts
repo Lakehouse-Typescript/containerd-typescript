@@ -1,7 +1,7 @@
 import { collector, type CollectionPlan } from './gc.js';
 import { prepareSocket } from './socket.js';
-import { transfers } from './transfer.js';
-import { layers } from './layers.js';
+import { transfers } from './images/transfer.js';
+import { layers } from './images/layers.js';
 import { Mounts } from './mounts.js';
 import { Tasks } from './tasks.js';
 import { listenForEvents } from './ttrpc.js';

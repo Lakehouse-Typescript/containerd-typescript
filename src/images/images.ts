@@ -8,9 +8,9 @@ import { pipeline } from 'node:stream/promises';
 import { buffer } from 'node:stream/consumers';
 import * as tar from 'tar-stream';
 import { status } from '@grpc/grpc-js';
-import { check, digest } from './common.js';
-import type { ContainerdClient, CallOptions } from './client.js';
-import type { Descriptor } from './api.js';
+import { check, digest } from '../common.js';
+import type { ContainerdClient, CallOptions } from '../client.js';
+import type { Descriptor } from '../api.js';
 import {
   childrenOf,
   document,

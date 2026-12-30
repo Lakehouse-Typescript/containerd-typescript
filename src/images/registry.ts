@@ -2,8 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 import { status } from '@grpc/grpc-js';
-import type { ContainerdClient, CallOptions } from './client.js';
-import { digest, check, RpcError } from './common.js';
+import type { ContainerdClient, CallOptions } from '../client.js';
+import { digest, check, RpcError } from '../common.js';
 import { hasCode, readJson, unpackImage } from './images.js';
 import {
   childrenOf,

@@ -1,9 +1,9 @@
 import { Metadata, status, type ServiceError } from '@grpc/grpc-js';
-import type { Any } from './api.js';
-import { ContainerdClient, exportImages, importImages, pullImage, pushImage } from './client.js';
-import { pack } from './protocol.js';
-import { decode } from './schema.js';
-import { check, RpcError, type Handlers } from './common.js';
+import type { Any } from '../api.js';
+import { ContainerdClient, exportImages, importImages, pullImage, pushImage } from '../client.js';
+import { pack } from '../protocol.js';
+import { decode } from '../schema.js';
+import { check, RpcError, type Handlers } from '../common.js';
 
 const transfer = 'containerd.types.transfer.';
 function message(data: Any | null, type: string) {

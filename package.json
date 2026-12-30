@@ -57,7 +57,10 @@
     "test": "npm run build && node --test test/*.test.mjs",
     "test:interop": "npm run build && node --test test/interop/*.test.mjs",
     "coverage": "npm run build && node --test --experimental-test-coverage --test-coverage-include='dist/**/*.js' test/*.test.mjs",
-    "test:package": "npm run build && node scripts/package-smoke.mjs"
+    "test:package": "npm run build && node scripts/package-smoke.mjs",
+    "lint": "node scripts/lint.mjs",
+    "lint:folders": "node scripts/lint.mjs --folders",
+    "lint:code": "oxlint . --disable-nested-config --format unix"
   },
   "dependencies": {
     "@grpc/grpc-js": ">=1.14.0",
@@ -68,6 +71,7 @@
   "devDependencies": {
     "@types/node": ">=22.15.0",
     "@types/tar-stream": ">=3.1.3",
+    "oxlint": ">=1.95.0",
     "typescript": ">=5.9.3"
   },
   "repository": {

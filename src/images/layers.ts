@@ -20,10 +20,10 @@ import { pipeline } from 'node:stream/promises';
 import { createGunzip, createGzip, createZstdCompress, createZstdDecompress } from 'node:zlib';
 import { status } from '@grpc/grpc-js';
 import * as tar from 'tar-stream';
-import { check, digest, RpcError, type Handlers } from './common.js';
-import { copyTree, type Snapshots } from './snapshots.js';
-import type { Content } from './content.js';
-import type { Store } from './store.js';
+import { check, digest, RpcError, type Handlers } from '../common.js';
+import { copyTree, type Snapshots } from '../snapshots.js';
+import type { Content } from '../content.js';
+import type { Store } from '../store.js';
 
 const layerType = 'application/vnd.oci.image.layer.v1.tar';
 function compression(type: string, unpack: boolean) {

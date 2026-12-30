@@ -1,5 +1,5 @@
 import { status } from '@grpc/grpc-js';
-import { check, digest, RpcError } from './common.js';
+import { check, digest, RpcError } from '../common.js';
 
 export const maxDocument = 16 * 1024 * 1024;
 export const hostPlatform = {

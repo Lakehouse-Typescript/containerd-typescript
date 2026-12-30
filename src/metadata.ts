@@ -5,7 +5,7 @@ import { status } from '@grpc/grpc-js';
 import type { ContainersContainer, ImagesImage, LeasesResource, Sandbox } from './api.js';
 import { check, digest, identifier, now, update, validateLabels, type Handlers } from './common.js';
 import { compileFilter, filter } from './filters.js';
-import { hostPlatform as platform } from './image-document.js';
+import { hostPlatform as platform } from './images/image-document.js';
 import type { Store, Tables } from './store.js';
 import type { Events } from './events.js';
 
