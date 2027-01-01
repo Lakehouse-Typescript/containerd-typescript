@@ -16,16 +16,40 @@ function frame(id: number, type: number, message: Buffer) {
   header[8] = type;
   return Buffer.concat([header, message]);
 }
-async function* frames(socket: Socket) {
-  let pending = Buffer.alloc(0);
+export async function* frames(socket: AsyncIterable<Buffer>) {
+  const header = Buffer.allocUnsafe(10);
+  let filled = 0;
+  let remaining = 0;
+  let partial: Buffer | undefined;
   for await (const piece of socket) {
-    pending = Buffer.concat([pending, piece]);
-    while (pending.length >= 10) {
-      const length = pending.readUInt32BE();
-      check(length <= maxFrame, 'Oversized ttrpc frame', status.RESOURCE_EXHAUSTED);
-      if (pending.length < 10 + length) break;
-      yield { id: pending.readUInt32BE(4), type: pending[8], data: pending.subarray(10, 10 + length) };
-      pending = pending.subarray(10 + length);
+    let offset = 0;
+    while (offset < piece.length) {
+      if (filled < header.length) {
+        const count = piece.copy(header, filled, offset);
+        filled += count;
+        offset += count;
+        if (filled < header.length) break;
+        remaining = header.readUInt32BE();
+        check(remaining <= maxFrame, 'Oversized ttrpc frame', status.RESOURCE_EXHAUSTED);
+      }
+      // Share a contiguous payload. A fragmented frame needs just one bounded
+      // allocation, even when the stream delivers a byte at a time.
+      let data: Buffer;
+      if (partial || piece.length - offset < remaining) {
+        if (offset === piece.length) break;
+        partial ??= Buffer.allocUnsafe(remaining);
+        const copied = piece.copy(partial, partial.length - remaining, offset);
+        offset += copied;
+        remaining -= copied;
+        if (remaining > 0) break;
+        data = partial;
+        partial = undefined;
+      } else {
+        data = piece.subarray(offset, offset + remaining);
+        offset += remaining;
+      }
+      filled = 0;
+      yield { id: header.readUInt32BE(4), type: header[8], data };
     }
   }
 }
