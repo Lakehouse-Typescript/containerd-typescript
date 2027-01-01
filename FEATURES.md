@@ -1,6 +1,6 @@
 # containerd TypeScript compatibility
 
-[Quick start](README.md#quick-start) · [containerd-typescript](README.md)
+[Project overview](README.md) · [Quick start](README.md#quick-start) · [CLI](README.md#command-line) · [Guide](GUIDE.md)
 
 The client uses [containerd API v1.12.0](https://github.com/containerd/containerd/tree/api/v1.12.0/api).
 It exposes all 88 public containerd RPCs in the bundled service definitions,

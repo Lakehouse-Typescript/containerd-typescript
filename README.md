@@ -6,7 +6,7 @@ Node.js 22.15+ · [`containerd-typescript` on npm](https://www.npmjs.com/package
 
 ## Quick start
 
-Store a greeting in a `demo` namespace and read it back. Run these commands from the repository root on Linux. The daemon gets its own socket and storage directory.
+Store a greeting in the `demo` namespace, then use its content digest to read it back. Run these commands from the repository root on Linux. The daemon gets its own socket and storage directory.
 
 ```sh
 npm ci
@@ -38,7 +38,20 @@ The daemon and client have separate help screens. Use `node dist/daemon.js --hel
 
 ## Install from source
 
-From the repository root, install this checkout in a temporary project. The last command prints the version of the installed `containerd` CLI.
+### Run the local CLI
+
+After `npm install` and `npm run build` in the repository root, use these commands to see the options and version for `containerd`.
+
+```sh
+npm run --silent cli -- --help
+npm run --silent cli -- --version
+```
+
+Run `npm run` to list the other tools. For example, `npm run --silent cli:ctr -- --help` shows the options for `ctr`.
+
+### Test the npm archive
+
+Pack the checkout and install the archive in a temporary project. The final command prints the version of `containerd` from that project.
 
 ```sh
 npm install

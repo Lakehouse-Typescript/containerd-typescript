@@ -1,5 +1,7 @@
 # Development
 
+[Project overview](../README.md) · [Quick start](../README.md#quick-start) · [CLI](../README.md#command-line) · [Features](../FEATURES.md) · [Guide](../GUIDE.md)
+
 Run `npm ci` from the checkout. The package uses strict TypeScript with
 NodeNext resolution and native ECMAScript modules.
 

@@ -1,6 +1,8 @@
 # containerd image, SDK and development guide
 
-[Quick start](README.md) · [Client SDK](#use-the-sdk) · [Local build](#install-a-local-build) · [Development](#development)
+[Project overview](README.md) · [Quick start](README.md#quick-start) · [CLI](README.md#command-line) · [Features](FEATURES.md)
+
+[Client SDK](#use-the-sdk) · [Local build](#install-a-local-build) · [Development](#development)
 
 Use the [local daemon and namespace](README.md#quick-start) for these examples. Keep the shell open and run the shutdown command once you finish.
 

@@ -1,5 +1,9 @@
 # TypeScript SDK
 
+[Project overview](../README.md) · [Quick start](../README.md#quick-start) · [CLI](../README.md#command-line) · [Features](../FEATURES.md) · [Guide](../GUIDE.md)
+
+[Connect to a daemon](#connect-to-a-daemon) · [Stream content](#stream-content) · [Subscribe to events](#subscribe-to-events) · [Images and tasks](#images-and-tasks) · [Inspect a committed snapshot](#inspect-a-committed-snapshot) · [Embed the daemon](#embed-the-daemon)
+
 ## Connect to a daemon
 
 Import `containerd-typescript/client` for the gRPC client. An explicit address

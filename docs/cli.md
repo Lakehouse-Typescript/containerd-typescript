@@ -1,5 +1,7 @@
 # Command line
 
+[Project overview](../README.md) · [Quick start](../README.md#quick-start) · [CLI](../README.md#command-line) · [Features](../FEATURES.md) · [Guide](../GUIDE.md)
+
 Use `containerd` to start the daemon and `ctr` to talk to it. The package also
 provides `containerd-ts`, `containerd-typescript`, `ctr-ts` and `ctr-typescript`.
 Help and usage hints use the name you ran.

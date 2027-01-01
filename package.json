@@ -50,6 +50,8 @@
     "THIRD_PARTY_NOTICES"
   ],
   "scripts": {
+    "cli": "node dist/daemon.js",
+    "cli:ctr": "node dist/ctr.js",
     "generate": "node --experimental-strip-types scripts/generate.mjs",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
