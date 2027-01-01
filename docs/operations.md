@@ -89,7 +89,7 @@ retain their parent chains. Unfinished ingests remain available through
 
 Set the lease label `containerd.io/gc.expire` to an RFC 3339 timestamp with a
 time zone, such as `2030-01-01T00:00:00Z`. Collection retains the lease when
-the timestamp is incomplete or invalid.
+the timestamp fails format validation.
 
 ```ts
 const preview = await server.collectGarbage('demo');
