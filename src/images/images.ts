@@ -28,7 +28,7 @@ import {
 
 export type { ImageDescriptor } from './image-document.js';
 const indexType = 'application/vnd.oci.image.index.v1+json';
-interface ImageOptions extends CallOptions {
+export interface ImageOptions extends CallOptions {
   snapshotter?: string;
   platform?: Platform;
 }
