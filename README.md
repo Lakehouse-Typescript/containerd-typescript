@@ -1,4 +1,4 @@
-# containerd TypeScript
+# containerd TypeScript - Manage OCI images and Linux containers in Node.js
 
 Manage OCI images, snapshots and Linux containers from Node.js. The CLI and gRPC client can use an existing containerd socket or talk to the TypeScript daemon on your machine.
 
